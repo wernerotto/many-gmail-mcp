@@ -174,7 +174,7 @@ export function hostedApp({ url, accessKey }) {
     res.set({ "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https: http://localhost:* http://127.0.0.1:*" });
     next();
   });
-  app.get("/healthz", (_req, res) => res.type("text").send("ok"));
+  app.get("/health", (_req, res) => res.type("text").send("ok"));
   app.use(mcpAuthRouter({ provider, issuerUrl: base, resourceServerUrl: mcpUrl, resourceName: "many-gmail", clientRegistrationOptions: { clientIdGeneration: false } }));
   app.post("/approve", express.urlencoded({ extended: false, limit: "8kb" }), approve);
 

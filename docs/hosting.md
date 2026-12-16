@@ -60,7 +60,7 @@ Set `TZ` to your own time zone: working hours and day boundaries follow it.
 `--allow-unauthenticated` only lets requests reach the server; the server itself refuses
 everything without a token.
 
-Check it: `curl $URL/healthz` prints `ok`, and `curl -X POST $URL/mcp` answers 401.
+Check it: `curl $URL/health` prints `ok`, and `curl -X POST $URL/mcp` answers 401.
 
 ## Add it to your assistant
 
