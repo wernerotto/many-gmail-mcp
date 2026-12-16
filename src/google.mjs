@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CLI, HOME, HubError, calendarMode, mailMode, readsMail } from "./config.mjs";
+import { CLI, HOME, HubError, bundle, calendarMode, mailMode, readsMail } from "./config.mjs";
 
 export const TOKEN_URL = "https://oauth2.googleapis.com/token";
 
@@ -20,6 +20,7 @@ export function scopesFor(account) {
 }
 
 export function loadClient() {
+  if (bundle()) return bundle().client;
   const path = join(HOME, "oauth-client.json");
   if (!existsSync(path)) {
     throw new HubError(`Missing ${path}. Download the OAuth "Desktop app" client from Google Cloud and save it there (see README).`);
@@ -35,16 +36,23 @@ export function loadClient() {
 const tokenPath = (alias) => join(HOME, "tokens", `${alias}.json`);
 
 export function readToken(alias) {
+  if (bundle()) return bundle().tokens?.[alias] || null;
   const path = tokenPath(alias);
   return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null;
 }
 
+const localOnly = () => {
+  if (bundle()) throw new HubError("Accounts are connected on your computer, not on the hosted server. Connect there, then deploy the bundle again.");
+};
+
 export function saveToken(alias, token) {
+  localOnly();
   mkdirSync(join(HOME, "tokens"), { recursive: true });
   writeFileSync(tokenPath(alias), JSON.stringify(token, null, 2) + "\n", { mode: 0o600 });
 }
 
 export function removeToken(alias) {
+  localOnly();
   rmSync(tokenPath(alias), { force: true });
 }
 

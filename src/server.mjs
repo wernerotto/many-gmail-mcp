@@ -1,15 +1,12 @@
-#!/usr/bin/env node
-// MCP server: several Google accounts behind one set of tools.
-// Nothing may be written to stdout here except by the transport.
+// The MCP tools: several Google accounts behind one set. Used by both the local (stdio)
+// and the hosted (HTTP) server. Nothing here may write to stdout.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { clashes, createEvent, freeSlots, overlapping, parseWhen, range, readAll } from "./calendar.mjs";
 import { CLI, HubError, calendarMode, describeAccounts, loadConfig, mailMode, readsMail, resolveAccount, resolveSender } from "./config.mjs";
 import { readToken } from "./google.mjs";
 import { createDraft, readMail, searchMail, sendEmail } from "./mail.mjs";
 
-const routing = describeAccounts(loadConfig()); // fails at start-up if config.json is broken
 
 /* ---------- wording ---------- */
 
@@ -53,6 +50,9 @@ const tool = (run) => async (args) => {
 
 /* ---------- tools ---------- */
 
+/** A server with every tool registered. Throws if the config is broken. */
+export function createServer() {
+const routing = describeAccounts(loadConfig());
 const server = new McpServer({ name: "many-gmail", version: "0.1.0" });
 const readOnly = { readOnlyHint: true, openWorldHint: true };
 
@@ -260,5 +260,5 @@ server.registerTool("book_meeting", {
   ].join("\n");
 }));
 
-await server.connect(new StdioServerTransport());
-console.error("many-gmail ready");
+return server;
+}

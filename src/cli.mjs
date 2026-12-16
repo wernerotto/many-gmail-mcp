@@ -4,11 +4,14 @@
 // many-gmail status              show which accounts are connected
 // many-gmail remove <alias>      forget an account's saved sign-in
 // many-gmail busy-copies         copy busy times between calendars (--dry-run, --remove)
+// many-gmail serve-http          run the hosted server (see docs/hosting.md)
+// many-gmail bundle              print settings and sign-ins as one secret for the hosted server
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { syncBusyCopies } from "./calendar.mjs";
 import { CLI, CONFIG_PATH, HOME, HubError, MAX_ACCOUNTS, checkConfig, loadConfig, resolveAccount, saveConfig } from "./config.mjs";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { TOKEN_URL, loadClient, readToken, removeToken, saveToken, scopesFor } from "./google.mjs";
 
 const url64 = (buffer) => buffer.toString("base64url");
@@ -128,7 +131,12 @@ function accountFor(config, alias) {
 const [command = "serve", arg] = process.argv.slice(2);
 
 if (command === "serve") {
-  await import("./server.mjs");
+  const { createServer } = await import("./server.mjs");
+  await createServer().connect(new StdioServerTransport());
+  console.error("many-gmail ready");
+} else if (command === "serve-http") {
+  const { startHosted } = await import("./hosted.mjs");
+  startHosted();
 } else {
   try {
     const config = loadConfig();
@@ -142,11 +150,19 @@ if (command === "serve") {
       const account = accountFor(config, arg);
       await connect(config, account);
       if (!(account.use_for || []).length) console.log(`Tip: add what this account is for under "use_for" in ${CONFIG_PATH}, e.g. ["coaching"].`);
+    } else if (command === "bundle") {
+      // Holds every sign-in, so it is only ever written to a pipe or a file, never the screen.
+      if (process.stdout.isTTY) throw new HubError(`This prints your sign-ins. Send it straight to a secret store, e.g.: ${CLI} bundle | gcloud secrets versions add many-gmail-bundle --data-file=-`);
+      const tokens = Object.fromEntries(config.accounts.map((a) => [a.alias, readToken(a.alias)]).filter(([, t]) => t));
+      if (!Object.keys(tokens).length) throw new HubError(`No account is connected yet. Run: ${CLI} connect <alias>`);
+      const { settings: _filled, raw, ...rest } = config;
+      await new Promise((done) => process.stdout.write(JSON.stringify({ config: { ...rest, ...(raw.settings ? { settings: raw.settings } : {}) }, client: loadClient(), tokens }), done));
+      console.error(`Bundled ${Object.keys(tokens).length} connected account(s): ${Object.keys(tokens).join(", ")}`);
     } else if (command === "busy-copies") {
       const lines = await syncBusyCopies(config, { dryRun: arg === "--dry-run", remove: arg === "--remove" });
       console.log(lines.join("\n"));
     } else {
-      console.log(`Usage: ${CLI} [serve] | connect <alias> | status | remove <alias> | busy-copies [--dry-run | --remove]`);
+      console.log(`Usage: ${CLI} [serve] | connect <alias> | status | remove <alias> | busy-copies [--dry-run | --remove] | bundle | serve-http`);
       process.exit(command === "help" || command === "--help" ? 0 : 1);
     }
     process.exit(0);

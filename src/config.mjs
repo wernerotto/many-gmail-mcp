@@ -8,6 +8,19 @@ export const CONFIG_PATH = join(HOME, "config.json");
 export const MAX_ACCOUNTS = 5;
 export const CLI = "many-gmail";
 
+/**
+ * Hosted mode: everything the server needs (config, OAuth client, sign-ins) arrives in one
+ * environment variable made by `many-gmail bundle`, and nothing is written to disk.
+ */
+export function bundle() {
+  if (!process.env.MANY_GMAIL_BUNDLE) return null;
+  try {
+    return JSON.parse(process.env.MANY_GMAIL_BUNDLE);
+  } catch {
+    throw new HubError("MANY_GMAIL_BUNDLE is not valid JSON. Make it again with: many-gmail bundle");
+  }
+}
+
 const MAIL_MODES = ["send", "draft", "off"];
 const CALENDAR_MODES = ["read", "book", "off"];
 const CLOCK = /^([01]?\d|2[0-4]):[0-5]\d$/;
@@ -16,6 +29,7 @@ const CLOCK = /^([01]?\d|2[0-4]):[0-5]\d$/;
 export class HubError extends Error {}
 
 export function loadConfig(path = CONFIG_PATH) {
+  if (bundle()) return checkConfig(bundle().config);
   if (!existsSync(path)) return checkConfig({ accounts: [] });
   let parsed;
   try {
@@ -28,6 +42,7 @@ export function loadConfig(path = CONFIG_PATH) {
 
 /** Writes only what the user set, not the filled-in defaults. */
 export function saveConfig(config, path = CONFIG_PATH) {
+  if (bundle()) throw new HubError("Settings cannot be changed on the hosted server. Change them on your computer and deploy the bundle again.");
   mkdirSync(HOME, { recursive: true });
   const { settings: _defaults, raw, ...rest } = config;
   writeFileSync(path, JSON.stringify({ ...rest, ...(raw?.settings ? { settings: raw.settings } : {}) }, null, 2) + "\n");

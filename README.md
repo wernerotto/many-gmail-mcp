@@ -12,7 +12,8 @@ assistant gets one set of tools that
 - optionally **searches and reads mail across all inboxes** and replies in the same thread.
 
 It runs on your own computer. Sign-ins are stored there and go nowhere but Google. There is no
-hosted service and no shared Google app: you create your own (ten minutes, free).
+shared service and no shared Google app: you create your own (ten minutes, free). You can also
+[host it yourself](docs/hosting.md) to use it from a browser or phone.
 
 ## Tools
 
@@ -155,10 +156,15 @@ Run it on a schedule (cron, or Task Scheduler on Windows) to keep the copies cur
 ever changes entries it created, it reads every calendar before changing anything, and it
 changes nothing if any calendar cannot be read. Copies show no title or guests.
 
+## Hosting it
+
+Assistants that run in a browser or on a phone cannot start a local program. For those there
+is a hosted mode: the same tools over HTTPS, behind an access key only you hold. It is
+optional and off unless you deploy it. See [docs/hosting.md](docs/hosting.md) for how it is
+protected and how to deploy it to Google Cloud Run.
+
 ## Limits
 
-- Local only. Assistants that run in a browser or on a phone need a hosted server, which this
-  is not.
 - Google accounts only.
 - Attachments are listed by name, not read. Bookings are single events, not repeating ones.
 - Sign-ins are saved as files readable by your user account. Remove one with
