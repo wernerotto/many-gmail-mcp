@@ -176,3 +176,7 @@ protected and how to deploy it to Google Cloud Run.
 `npm test` runs the unit tests; they never contact Google.
 
 Not affiliated with Google. Gmail and Google Calendar are trademarks of Google LLC. MIT licence.
+
+## A calendar page
+
+[examples/calendar.html](examples/calendar.html) is a one-file week view that draws `calendar_data`: every account in one grid, double bookings in red, and a warning when a calendar could not be read. It is written as a Claude artifact that reads through this server as a connector; set `SERVER` at the top of its script to the name your connector has in Claude.

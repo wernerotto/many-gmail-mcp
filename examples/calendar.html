@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One calendar</title>
+<meta name="claude:search" content="One week view of every Google account's calendar merged, with double bookings marked. Reads through the many-gmail connector.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout: a header with week controls and one verdict, then a seven-column time grid
+   (a day list on a phone). Colour belongs to accounts; red is kept for double bookings. */
+:root {
+  --bg: #f2f4f6;
+  --surface: #ffffff;
+  --ink: #18212b;
+  --muted: #5d6a78;
+  --line: #d9dfe5;
+  --shade: #e9edf1;
+  --accent: #1f5f6b;
+  --bad: #b3261e;
+  --good: #1e6b45;
+  --warn: #8a5a00;
+  --acct0: #3454d1;
+  --acct1: #c26a00;
+  --acct2: #7a3fb0;
+  --acct3: #0f7d6c;
+  --acct4: #b0306a;
+  --display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --hour: 46px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #11161c; --surface: #19212a; --ink: #e7ecf1; --muted: #9aa7b4; --line: #2b3642; --shade: #141b22;
+    --accent: #6fc3d1; --bad: #ff8a80; --good: #6fd39b; --warn: #f0c060;
+    --acct0: #8ea2ff; --acct1: #f0a94a; --acct2: #c59af0; --acct3: #5fd0bd; --acct4: #f08ab4;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #11161c; --surface: #19212a; --ink: #e7ecf1; --muted: #9aa7b4; --line: #2b3642; --shade: #141b22;
+  --accent: #6fc3d1; --bad: #ff8a80; --good: #6fd39b; --warn: #f0c060;
+  --acct0: #8ea2ff; --acct1: #f0a94a; --acct2: #c59af0; --acct3: #5fd0bd; --acct4: #f08ab4;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 400 15px/1.45 var(--body); font-variant-numeric: tabular-nums;
+}
+main { max-width: 1240px; margin: 0 auto; padding: 24px 16px 48px; display: flex; flex-direction: column; gap: 16px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; }
+h1 { font: 700 30px/1.1 var(--display); margin: 0; text-wrap: balance; }
+.week-label { color: var(--muted); margin: 4px 0 0; }
+.nav { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; min-height: 36px; }
+.btn:hover { border-color: var(--muted); }
+
+.verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.pill { display: inline-flex; align-items: center; gap: 8px; border-radius: 999px; padding: 5px 12px; font-weight: 600; border: 1px solid currentColor; }
+.pill::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+.pill.ok { color: var(--good); }
+.pill.clash { color: var(--bad); }
+.pill.wait { color: var(--muted); }
+.pill.unsure { color: var(--warn); }
+.meta { color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-left: auto; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.dot { width: 10px; height: 10px; border-radius: 3px; background: var(--c); flex: none; }
+
+.note { border: 1px solid var(--line); border-left: 4px solid var(--muted); background: var(--surface); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.note.warn { border-left-color: var(--warn); }
+.note.bad { border-left-color: var(--bad); }
+.note p, .note ul { margin: 0; }
+.note ul { padding-left: 18px; }
+.note strong { font-weight: 600; }
+[hidden] { display: none !important; }
+
+/* week grid */
+.wrap { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; }
+.week { display: grid; grid-template-columns: 52px repeat(7, minmax(110px, 1fr)); min-width: 830px; }
+.head, .allday, .gut-head, .gut-all { border-bottom: 1px solid var(--line); }
+.head { padding: 10px 8px 8px; border-left: 1px solid var(--line); display: flex; align-items: baseline; gap: 6px; }
+.head .dow { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .04em; }
+.head .num { font: 700 20px/1 var(--display); }
+.head.today .num { background: var(--accent); color: var(--surface); border-radius: 6px; padding: 3px 6px; }
+.gut-all { font-size: 11px; color: var(--muted); padding: 6px 4px; text-align: right; }
+.allday { border-left: 1px solid var(--line); padding: 4px; display: flex; flex-direction: column; gap: 3px; min-height: 30px; }
+.gutter { position: relative; }
+.gutter span { position: absolute; right: 6px; transform: translateY(-50%); font-size: 11px; color: var(--muted); }
+.col { position: relative; border-left: 1px solid var(--line);
+  background-image: linear-gradient(to bottom, var(--line) 1px, transparent 1px); background-size: 100% var(--hour); }
+.col.weekend { background-color: var(--shade); }
+.off { position: absolute; left: 0; right: 0; background: var(--shade); opacity: .75; }
+.now { position: absolute; left: 0; right: 0; height: 2px; background: var(--bad); z-index: 3; }
+.now::before { content: ""; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); }
+
+.ev { position: absolute; z-index: 2; text-align: left; overflow: hidden; padding: 2px 6px; border: 0; border-left: 4px solid var(--c);
+  border-radius: 5px; background: color-mix(in srgb, var(--c) 17%, var(--surface)); color: var(--ink); font-size: 12.5px; line-height: 1.25; }
+.ev { display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; }
+.ev.short { flex-direction: row-reverse; justify-content: flex-end; gap: 6px; white-space: nowrap; align-items: center; padding-top: 0; padding-bottom: 0; }
+.ev.short .t { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ev.two { box-shadow: inset 4px 0 0 var(--c2); padding-left: 10px; }
+.ev .t { font-weight: 600; display: block; overflow-wrap: anywhere; }
+.ev .h { color: var(--muted); display: block; white-space: nowrap; }
+.ev.free { background: var(--surface); outline: 1px dashed var(--c); outline-offset: -1px; }
+.ev.maybe { background-image: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--c) 22%, transparent) 6px 8px); }
+.ev.clash { outline: 2px solid var(--bad); outline-offset: -2px; }
+.ev.clash .t::before { content: "Clash "; color: var(--bad); text-transform: uppercase; font-size: 10.5px; letter-spacing: .05em; }
+.allday .ev { position: static; width: 100%; }
+.ev:hover { filter: brightness(.97); }
+
+/* day list, for a phone */
+.agenda { display: none; flex-direction: column; gap: 14px; }
+.agenda h2 { font: 700 17px/1.2 var(--display); margin: 0 0 6px; display: flex; gap: 8px; align-items: baseline; }
+.agenda h2 small { font: 500 12px var(--body); color: var(--accent); text-transform: uppercase; letter-spacing: .05em; }
+.agenda .rows { display: flex; flex-direction: column; gap: 6px; }
+.agenda .ev { position: static; width: 100%; padding: 8px 10px; font-size: 14px; display: grid; grid-template-columns: 96px 1fr; gap: 10px; }
+.agenda .ev .h { white-space: normal; }
+.agenda .none { color: var(--muted); margin: 0; }
+@media (max-width: 760px) {
+  .wrap { display: none; }
+  .agenda { display: flex; }
+  h1 { font-size: 26px; }
+  .legend { margin-left: 0; }
+}
+
+dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); padding: 20px; width: min(440px, calc(100vw - 32px)); }
+dialog::backdrop { background: rgb(0 0 0 / .4); }
+dialog h2 { font: 700 20px/1.2 var(--display); margin: 0 0 12px; overflow-wrap: anywhere; }
+dialog dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0 0 16px; }
+dialog dt { color: var(--muted); }
+dialog dd { margin: 0; overflow-wrap: anywhere; }
+dialog .acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+dialog a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <div>
+      <h1>One calendar</h1>
+      <p class="week-label" id="weekLabel"></p>
+    </div>
+    <div class="nav">
+      <button class="btn" id="prev" type="button">‹ Earlier week</button>
+      <button class="btn" id="today" type="button">This week</button>
+      <button class="btn" id="next" type="button">Later week ›</button>
+      <button class="btn" id="refresh" type="button">Read again</button>
+    </div>
+  </div>
+
+  <div class="verdict">
+    <span class="pill wait" id="pill">Reading your calendars</span>
+    <span class="meta" id="meta"></span>
+    <div class="legend" id="legend"></div>
+  </div>
+
+  <div class="note" id="note" hidden></div>
+  <div class="note bad" id="clashes" hidden></div>
+  <div class="note warn" id="unread" hidden></div>
+
+  <div class="wrap"><div class="week" id="week"></div></div>
+  <div class="agenda" id="agenda"></div>
+</main>
+
+<dialog id="detail" aria-labelledby="dTitle">
+  <h2 id="dTitle"></h2>
+  <dl id="dList"></dl>
+  <div class="acts">
+    <a class="btn" id="dLink" target="_blank" rel="noopener noreferrer" hidden>Open in Google Calendar</a>
+    <button class="btn" id="dClose" type="button">Close</button>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+// The connector's name as it shows in Claude (Settings > Connectors), and its tool.
+const SERVER = "many-gmail";
+const TOOL = "calendar_data";
+const REFRESH_MS = 5 * 60 * 1000;
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+};
+
+/* ---------- days and times, always in the calendar's own time zone ---------- */
+
+let zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+let partsFmt;
+function setZone(z) {
+  try { partsFmt = new Intl.DateTimeFormat("en-CA", { timeZone: z, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }); zone = z; }
+  catch { if (!partsFmt) setZone("UTC"); }
+}
+setZone(zone);
+
+/** { key: "2026-12-17", min: minutes since midnight } for a moment. */
+function at(ms) {
+  const p = {};
+  for (const part of partsFmt.formatToParts(ms)) p[part.type] = part.value;
+  return { key: `${p.year}-${p.month}-${p.day}`, min: Number(p.hour) * 60 + Number(p.minute) };
+}
+const utc = (key) => { const [y, m, d] = key.split("-").map(Number); return Date.UTC(y, m - 1, d); };
+const addDays = (key, n) => new Date(utc(key) + n * 86400000).toISOString().slice(0, 10);
+const mondayOf = (key) => addDays(key, -((new Date(utc(key)).getUTCDay() + 6) % 7));
+const clock = (min) => `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+const fmt = (opts) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...opts });
+const dowFmt = fmt({ weekday: "short" }), longFmt = fmt({ weekday: "long", day: "numeric", month: "long" });
+const shortFmt = fmt({ weekday: "short", day: "numeric", month: "short" }), rangeFmt = fmt({ day: "numeric", month: "long", year: "numeric" });
+const stampFmt = () => new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+/* ---------- state ---------- */
+
+let mcp = null;
+let weekStart = mondayOf(at(Date.now()).key);
+let data = null;      // the last answer for the week on screen
+let stamp = 0;        // when that answer was produced
+let unsub = null;
+let turn = 0;         // discards answers for a week no longer on screen
+let retried = false;
+
+const days = () => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
+const input = () => ({ start: weekStart, end: addDays(weekStart, 6) });
+
+/* ---------- drawing ---------- */
+
+function acctVar(alias) {
+  const i = data ? data.accounts.indexOf(alias) : -1;
+  return `var(--acct${(i < 0 ? 0 : i) % 5})`;
+}
+
+/** The part of an event that falls on one day, in minutes, or null. */
+function segment(e, day) {
+  if (e.all_day) return null;
+  const s = at(e.start), t = at(e.end);
+  if (s.key > day || t.key < day) return null;
+  const a = s.key < day ? 0 : s.min;
+  let b = t.key > day ? 1440 : t.min;
+  if (b <= a) { if (s.key === t.key && a === b) b = a + 15; else return null; }
+  return { e, a, b };
+}
+const onDay = (e, day) => e.all_day ? e.first_day <= day && e.last_day >= day : !!segment(e, day);
+
+function hours(e) {
+  if (e.all_day) return "All day";
+  const s = at(e.start), t = at(e.end);
+  return `${clock(s.min)}–${clock(t.min)}`;
+}
+
+function eventButton(e, label) {
+  const b = el("button", "ev");
+  b.type = "button";
+  b.style.setProperty("--c", acctVar(e.accounts[0]));
+  if (e.accounts.length > 1) { b.classList.add("two"); b.style.setProperty("--c2", acctVar(e.accounts[1])); }
+  if (!e.busy) b.classList.add("free");
+  if (e.tentative) b.classList.add("maybe");
+  if (e.clash) b.classList.add("clash");
+  b.append(el("span", "h", label), el("span", "t", e.title));
+  b.setAttribute("aria-label", `${e.clash ? "Clash. " : ""}${e.title}, ${label}, on ${e.accounts.join(" and ")}`);
+  b.addEventListener("click", () => showDetail(e));
+  return b;
+}
+
+/** Side-by-side columns for events that overlap. */
+function pack(segs) {
+  segs.sort((x, y) => x.a - y.a || y.b - x.b);
+  let group = [], end = -1;
+  const close = () => { const n = Math.max(...group.map((s) => s.col)) + 1; group.forEach((s) => (s.cols = n)); group = []; end = -1; };
+  const free = [];
+  for (const s of segs) {
+    const until = Math.max(s.b, s.a + 28);
+    if (group.length && s.a >= end) { close(); free.length = 0; }
+    let i = free.findIndex((x) => x <= s.a);
+    if (i < 0) { i = free.length; free.push(0); }
+    free[i] = until; s.col = i; group.push(s); end = Math.max(end, until);
+  }
+  if (group.length) close();
+  return segs;
+}
+
+function draw() {
+  const list = days();
+  const today = at(Date.now());
+  const events = data ? data.events : [];
+  $("weekLabel").textContent = `${rangeFmt.format(utc(list[0]))} to ${rangeFmt.format(utc(list[6]))} · times in ${zone}`;
+
+  // which hours to show
+  const wh = data && data.working_hours;
+  const whMin = (t, d) => { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ""); return m ? Number(m[1]) * 60 + Number(m[2]) : d; };
+  const open = whMin(wh && wh.start, 540), shut = whMin(wh && wh.end, 1080);
+  let lo = Math.min(8 * 60, open), hi = Math.max(18 * 60, shut);
+  const perDay = list.map((day) => events.map((e) => segment(e, day)).filter(Boolean));
+  for (const s of perDay.flat()) { lo = Math.min(lo, s.a); hi = Math.max(hi, s.b); }
+  lo = Math.floor(lo / 60) * 60; hi = Math.min(1440, Math.ceil(hi / 60) * 60);
+  const H = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--hour")) || 46;
+  const y = (min) => ((min - lo) / 60) * H;
+
+  const week = $("week");
+  week.replaceChildren();
+  week.append(el("div", "gut-head"));
+  for (const day of list) {
+    const h = el("div", "head" + (day === today.key ? " today" : ""));
+    h.append(el("span", "dow", dowFmt.format(utc(day))), el("span", "num", String(Number(day.slice(8)))));
+    week.append(h);
+  }
+  week.append(el("div", "gut-all", "all day"));
+  for (const day of list) {
+    const cell = el("div", "allday");
+    for (const e of events) if (e.all_day && onDay(e, day)) cell.append(eventButton(e, "All day"));
+    week.append(cell);
+  }
+  const gutter = el("div", "gutter");
+  gutter.style.height = `${y(hi)}px`;
+  for (let m = lo + 60; m < hi; m += 60) { const s = el("span", "", clock(m)); s.style.top = `${y(m)}px`; gutter.append(s); }
+  week.append(gutter);
+  list.forEach((day, i) => {
+    const col = el("div", "col" + (i > 4 ? " weekend" : ""));
+    col.style.height = `${y(hi)}px`;
+    if (i <= 4) {
+      if (open > lo) { const o = el("div", "off"); o.style.top = "0"; o.style.height = `${y(open)}px`; col.append(o); }
+      if (shut < hi) { const o = el("div", "off"); o.style.top = `${y(shut)}px`; o.style.height = `${y(hi) - y(shut)}px`; col.append(o); }
+    }
+    for (const s of pack(perDay[i])) {
+      const b = eventButton(s.e, hours(s.e));
+      if (y(s.b) - y(s.a) < 38) b.classList.add("short");
+      b.style.top = `${y(s.a) + 1}px`;
+      b.style.height = `${Math.max(22, y(s.b) - y(s.a) - 2)}px`;
+      b.style.left = `calc(${(100 / s.cols) * s.col}% + 2px)`;
+      b.style.width = `calc(${100 / s.cols}% - 4px)`;
+      col.append(b);
+    }
+    if (day === today.key && today.min >= lo && today.min <= hi) { const n = el("div", "now"); n.style.top = `${y(today.min)}px`; col.append(n); }
+    week.append(col);
+  });
+
+  // the day list
+  const agenda = $("agenda");
+  agenda.replaceChildren();
+  for (const day of list) {
+    const box = el("section");
+    const h = el("h2", "", longFmt.format(utc(day)));
+    if (day === today.key) h.append(el("small", "", "today"));
+    const rows = el("div", "rows");
+    const mine = events.filter((e) => onDay(e, day));
+    for (const e of mine) rows.append(eventButton(e, hours(e)));
+    box.append(h, mine.length ? rows : el("p", "none", data ? "Nothing booked" : "Not read yet"));
+    agenda.append(box);
+  }
+
+  // legend, verdict, lists
+  const legend = $("legend");
+  legend.replaceChildren();
+  for (const alias of data ? data.accounts : []) {
+    const s = el("span"), d = el("i", "dot");
+    d.style.setProperty("--c", acctVar(alias));
+    s.append(d, document.createTextNode(alias));
+    legend.append(s);
+  }
+
+  const clashBox = $("clashes"), unreadBox = $("unread");
+  clashBox.hidden = unreadBox.hidden = true;
+  if (!data) return;
+  const pairs = data.clashes || [];
+  const missing = data.unread || [];
+  const pill = $("pill");
+  if (pairs.length) { pill.className = "pill clash"; pill.textContent = pairs.length === 1 ? "1 double booking" : `${pairs.length} double bookings`; }
+  else if (missing.length) { pill.className = "pill unsure"; pill.textContent = "Cannot confirm: a calendar is missing"; }
+  else { pill.className = "pill ok"; pill.textContent = "No double bookings"; }
+  $("meta").textContent = `${events.length} ${events.length === 1 ? "event" : "events"} · read ${stampFmt().format(stamp)}`;
+
+  if (pairs.length) {
+    const ul = el("ul");
+    for (const [i, j] of pairs) {
+      const a = events[i], b = events[j];
+      if (!a || !b) continue;
+      const li = el("li");
+      li.append(el("strong", "", `${shortFmt.format(utc(at(Math.max(a.start, b.start)).key))} `),
+        document.createTextNode(`${a.title} (${hours(a)}, ${a.accounts.join(" and ")}) overlaps ${b.title} (${hours(b)}, ${b.accounts.join(" and ")})`));
+      ul.append(li);
+    }
+    clashBox.replaceChildren(el("p", "", "Double booked this week:"), ul);
+    clashBox.hidden = false;
+  }
+  if (missing.length) {
+    const ul = el("ul");
+    for (const u of missing) ul.append(el("li", "", `${u.alias}: ${u.reason}`));
+    unreadBox.replaceChildren(el("p", "", "These calendars could not be read, so meetings may be missing below:"), ul);
+    unreadBox.hidden = false;
+  }
+}
+
+function showDetail(e) {
+  $("dTitle").textContent = e.title;
+  const dl = $("dList");
+  dl.replaceChildren();
+  const row = (k, v) => dl.append(el("dt", "", k), el("dd", "", v));
+  if (e.all_day) row("When", e.first_day === e.last_day ? `${longFmt.format(utc(e.first_day))}, all day` : `${shortFmt.format(utc(e.first_day))} to ${shortFmt.format(utc(e.last_day))}, all day`);
+  else { const s = at(e.start), t = at(e.end); row("When", `${longFmt.format(utc(s.key))}, ${clock(s.min)}–${clock(t.min)}${t.key !== s.key && t.min ? ` (${shortFmt.format(utc(t.key))})` : ""}`); }
+  row(e.accounts.length > 1 ? "Accounts" : "Account", e.accounts.join(", "));
+  if (e.location) row("Where", e.location);
+  const notes = [e.clash && "Overlaps another meeting", !e.busy && "Marked free, so it does not block time", e.tentative && "Not yet accepted"].filter(Boolean);
+  if (notes.length) row("Note", notes.join(". "));
+  const link = $("dLink");
+  const safe = typeof e.link === "string" && e.link.startsWith("https://");
+  link.hidden = !safe;
+  if (safe) link.href = e.link; else link.removeAttribute("href");
+  $("detail").showModal();
+}
+$("dClose").addEventListener("click", () => $("detail").close());
+$("detail").addEventListener("click", (ev) => { if (ev.target === $("detail")) $("detail").close(); });
+
+/* ---------- messages ---------- */
+
+function note(kind, message, action) {
+  const box = $("note");
+  box.className = "note" + (kind ? ` ${kind}` : "");
+  box.replaceChildren(el("p", "", message));
+  if (action) { const b = el("button", "btn", action.label); b.type = "button"; b.addEventListener("click", action.run); box.append(b); }
+  box.hidden = false;
+}
+const clearNote = () => { $("note").hidden = true; };
+function waiting(label) { const p = $("pill"); p.className = "pill wait"; p.textContent = label; $("meta").textContent = ""; }
+
+/* ---------- reading through the connector ---------- */
+
+function onData(result) {
+  let payload = result && result.payload;
+  if (typeof payload === "string") { try { payload = JSON.parse(payload); } catch { payload = null; } }
+  if (!payload || !Array.isArray(payload.events) || !Array.isArray(payload.accounts)) {
+    waiting("No calendar");
+    note("bad", `${SERVER} answered, but not with a calendar. It may be an older version without the ${TOOL} tool: update the server and read again.`, { label: "Read again", run: refresh });
+    return;
+  }
+  data = payload;
+  stamp = (result.cache && result.cache.storedAt) || payload.generated || Date.now();
+  if (payload.zone) setZone(payload.zone);
+  retried = false;
+  clearNote();
+  draw();
+}
+
+function onError(error) {
+  const code = (error && error.code) || "upstream_error";
+  const denied = ["needs_reauth", "server_not_connected", "selection_required", "server_not_found", "not_in_manifest", "blocked_by_policy", "approval_required", "consent_required", "held_export", "not_granted", "capability_disabled", "capability_removed", "user_changed"];
+  if (denied.includes(code)) { data = null; draw(); waiting("Calendar not shown"); }
+  const again = { label: "Try again", run: watch };
+  switch (code) {
+    case "needs_reauth":
+      return note("warn", `Your sign-in to ${SERVER} has run out. Reconnect it in Claude under Settings, Connectors, then come back.`, again);
+    case "server_not_connected": case "selection_required": case "server_not_found":
+      return note("warn", `Claude has no connected connector called "${SERVER}". Check Settings, Connectors. If yours has another name, this page needs that exact name.`, again);
+    case "approval_required":
+      return note("", `Claude needs your approval before this page may read your calendars through ${SERVER}.`, { label: "Allow and read", run: () => { const mine = turn; mcp.callTool(SERVER, TOOL, input()).then((r) => mine === turn && onData(r), (e) => mine === turn && onError(e)); } });
+    case "not_in_manifest": case "blocked_by_policy": case "consent_required":
+      return note("warn", `This page is not allowed to read ${SERVER} for you. If you declined it, you can allow it and try again.`, again);
+    case "held_export":
+      return note("warn", error.message || "Connectors cannot be used on this page here.");
+    case "not_granted": case "capability_disabled": case "capability_removed": case "user_changed":
+      return noConnector();
+    case "tool_error":
+      if (!data) waiting("Not read");
+      return note("bad", `${SERVER} could not read the calendars: ${error.message || "no reason given"}`, { label: "Read again", run: refresh });
+    case "response_too_large":
+      return note("bad", "That week holds too much to show at once.");
+    default: {
+      // Could not be reached just now: keep what is on screen and say how old it is.
+      if (error && error.retryable && !retried) { retried = true; setTimeout(refresh, (error.retryAfterMs || 3000) + Math.random() * 2000); }
+      if (!data) waiting("Not read yet");
+      return note("warn", data ? `Could not reach ${SERVER} just now. Showing the calendar as read ${stampFmt().format(stamp)}.` : `Could not reach ${SERVER} just now.`, { label: "Read again", run: refresh });
+    }
+  }
+}
+
+function noConnector() {
+  data = null; draw(); waiting("Calendar not shown");
+  note("", `This page reads your calendars through the ${SERVER} connector. Open it in Claude, signed in to the account that has the connector, to see your week.`);
+}
+
+function watch() {
+  if (unsub) { unsub(); unsub = null; }
+  const mine = ++turn;
+  data = null; retried = false;
+  clearNote(); draw(); waiting("Reading your calendars");
+  if (!mcp) return noConnector();
+  unsub = mcp.watchTool(SERVER, TOOL, input(), (ev) => {
+    if (mine !== turn) return;
+    if (ev.type === "data") onData(ev.result); else onError(ev.error);
+  }, { refetchInterval: REFRESH_MS, cache: { staleTime: 60000, gcTime: 3600000 } });
+}
+
+function refresh() {
+  if (!mcp) return noConnector();
+  mcp.invalidate(SERVER, TOOL, input()).catch(() => watch());
+}
+
+$("prev").addEventListener("click", () => { weekStart = addDays(weekStart, -7); watch(); });
+$("next").addEventListener("click", () => { weekStart = addDays(weekStart, 7); watch(); });
+$("today").addEventListener("click", () => { weekStart = mondayOf(at(Date.now()).key); watch(); });
+$("refresh").addEventListener("click", refresh);
+setInterval(() => { if (data) draw(); }, 60000);
+
+draw();
+(async () => {
+  try { mcp = window.claude ? await window.claude.use("mcp") : null; } catch { mcp = null; }
+  watch();
+})();
+</script>
+</body>
+</html>
