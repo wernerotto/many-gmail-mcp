@@ -91,6 +91,41 @@ export function clashes(events) {
   return pairs;
 }
 
+/**
+ * The merged calendar as plain data, for a page or program to draw. Times are milliseconds
+ * since 1970; all-day events also carry their first and last day as dates, which do not
+ * shift with the reader's time zone. `unread` must be shown: those calendars are missing.
+ */
+export function calendarData({ events, unread, read }, { from, to, zone, settings = {} }) {
+  const pairs = clashes(events);
+  const clashing = new Set(pairs.flat().map((e) => e.key));
+  const id = new Map(events.map((e, i) => [e.key, i]));
+  return {
+    from,
+    to,
+    zone,
+    generated: Date.now(),
+    working_hours: settings.working_hours || null,
+    accounts: read,
+    unread,
+    events: events.map((e, i) => ({
+      id: i,
+      title: e.title,
+      start: e.start,
+      end: e.end,
+      all_day: e.allDay,
+      ...(e.allDay ? { first_day: localDate(e.start), last_day: localDate(e.end - 1) } : {}),
+      busy: e.busy,
+      tentative: e.tentative,
+      clash: clashing.has(e.key),
+      accounts: e.accounts,
+      location: e.location,
+      link: e.link,
+    })),
+    clashes: pairs.map(([a, b]) => [id.get(a.key), id.get(b.key)]),
+  };
+}
+
 /** Busy events that overlap the given time. */
 export function overlapping(events, from, to) {
   return events.filter((e) => e.busy && e.start < to && e.end > from);
@@ -231,10 +266,10 @@ export function planCopies(alias, events, existing) {
   return { add: [...wanted.entries()].map(([key, event]) => ({ key, event })), remove, kept };
 }
 
-const localDate = (ms) => {
+function localDate(ms) {
   const d = new Date(ms);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
+}
 
 function existingCopies(account, from, to) {
   const url = new URL(`${API}/calendars/primary/events`);

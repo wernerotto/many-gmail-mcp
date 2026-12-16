@@ -47,7 +47,7 @@ try {
   const mcp = new Client({ name: "check", version: "0" });
   await mcp.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${again.access_token}` } } }));
   const tools = (await mcp.listTools()).tools.map((t) => t.name);
-  say("tools are listed over HTTP", tools.length === 10, tools.length + " tools");
+  say("tools are listed over HTTP", tools.length === 11 && tools.includes("calendar_data"), tools.length + " tools");
   const list = await mcp.callTool({ name: "list_accounts", arguments: {} });
   say("a tool answers over HTTP", /one: one@example.com.*NOT CONNECTED/.test(list.content[0].text), list.content[0].text);
   const slot = await mcp.callTool({ name: "check_slot", arguments: { start: "2026-12-17T14:00", end: "2026-12-17T15:00" } });

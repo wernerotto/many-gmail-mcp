@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { COPY_MARKER, clashes, copyKey, freeSlots, merge, normalise, overlapping, parseWhen, planCopies, range } from "../src/calendar.mjs";
+import { COPY_MARKER, calendarData, clashes, copyKey, freeSlots, merge, normalise, overlapping, parseWhen, planCopies, range } from "../src/calendar.mjs";
 import { calendarMode, checkConfig, resolveAccount, resolveSender } from "../src/config.mjs";
 import { scopesFor } from "../src/google.mjs";
 import { bodyOf, buildMessage, createDraft, encodeHeader, htmlToText, sendEmail } from "../src/mail.mjs";
@@ -192,4 +192,27 @@ test("busy copies: add what is missing, drop what is stale, never copy an accoun
   assert.deepEqual(plan.add.map((a) => a.event.title), ["other"]);
   assert.deepEqual(plan.remove.map((c) => c.id), ["c2"]);
   assert.equal(plan.kept, 1);
+});
+
+test("calendar data: clashes point at events, all-day events carry dates, unread calendars are passed on", () => {
+  const at = (h, m = 0) => new Date(2026, 11, 17, h, m).getTime();
+  const ev = (key, start, end, extra = {}) => ({ key, title: key, start, end, allDay: false, busy: true, tentative: false, location: "", link: "", accounts: ["a"], ...extra });
+  const events = merge([
+    ev("one", at(10), at(11)),
+    ev("two", at(10, 30), at(11, 30), { accounts: ["b"] }),
+    ev("lunch", at(13), at(14), { busy: false }),
+    ev("trip", at(0), at(0) + 2 * 86_400_000, { allDay: true, busy: false }),
+  ]);
+  const unread = [{ alias: "c", reason: "sign in again" }];
+  const data = calendarData({ events, unread, read: ["a", "b", "c"] }, { from: at(0), to: at(24), zone: "Europe/Dublin", settings: { working_hours: { start: "09:00", end: "18:00" } } });
+  const byTitle = Object.fromEntries(data.events.map((e) => [e.title, e]));
+  assert.deepEqual(data.clashes, [[byTitle.one.id, byTitle.two.id]]);
+  assert.equal(byTitle.one.clash && byTitle.two.clash, true);
+  assert.equal(byTitle.lunch.clash, false);
+  assert.equal(byTitle.trip.first_day, "2026-12-17");
+  assert.equal(byTitle.trip.last_day, "2026-12-18");
+  assert.equal(byTitle.one.first_day, undefined);
+  assert.deepEqual(data.unread, unread);
+  assert.deepEqual(data.accounts, ["a", "b", "c"]);
+  assert.equal(JSON.parse(JSON.stringify(data)).events.length, 4);
 });

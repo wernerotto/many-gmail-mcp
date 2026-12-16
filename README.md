@@ -21,6 +21,7 @@ shared service and no shared Google app: you create your own (ten minutes, free)
 | --- | --- | --- |
 | `list_accounts` | Accounts, what each is for and may do, connected or not | |
 | `calendar_view` | All meetings in a period, by day, clashes marked | |
+| `calendar_data` | The same merged calendar as JSON, for a page or program to draw | |
 | `find_clashes` | Busy meetings that overlap, across accounts | |
 | `check_slot` | Is this time free on all accounts? | |
 | `find_free_time` | Gaps free on all accounts, in working hours | |

@@ -2,7 +2,7 @@
 // and the hosted (HTTP) server. Nothing here may write to stdout.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { clashes, createEvent, freeSlots, overlapping, parseWhen, range, readAll } from "./calendar.mjs";
+import { calendarData, clashes, createEvent, freeSlots, overlapping, parseWhen, range, readAll } from "./calendar.mjs";
 import { CLI, HubError, calendarMode, describeAccounts, loadConfig, mailMode, readsMail, resolveAccount, resolveSender } from "./config.mjs";
 import { readToken } from "./google.mjs";
 import { createDraft, readMail, searchMail, sendEmail } from "./mail.mjs";
@@ -107,6 +107,16 @@ server.registerTool("calendar_view", {
     out.push(`  ${clashing.has(e.key) ? "CLASH " : ""}${line(e)}`);
   }
   return out.join("\n") + unreadWarning(unread);
+}));
+
+server.registerTool("calendar_data", {
+  description: "The same merged calendar as calendar_view, as JSON for a page or program to draw: events with start and end in milliseconds, the accounts each is on, and which ones clash. To tell a person about their calendar, use calendar_view instead.",
+  inputSchema: { ...period, accounts: z.array(z.string()).optional().describe("Limit to these accounts. Default: all.") },
+  annotations: readOnly,
+}, tool(async ({ start, end, accounts }, config) => {
+  const { from, to } = range(start, end, { days: config.settings.default_days });
+  const all = await readAll(chosen(config, accounts), from, to, config.settings.ignore_markers);
+  return JSON.stringify(calendarData(all, { from, to, zone, settings: config.settings }));
 }));
 
 server.registerTool("find_clashes", {
