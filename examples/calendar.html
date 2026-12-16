@@ -92,6 +92,7 @@ h1 { font: 700 30px/1.1 var(--display); margin: 0; text-wrap: balance; }
 .head.today .num { background: var(--accent); color: var(--surface); border-radius: 6px; padding: 3px 6px; }
 .gut-all { font-size: 11px; color: var(--muted); padding: 6px 4px; text-align: right; }
 .allday { border-left: 1px solid var(--line); padding: 4px; display: flex; flex-direction: column; gap: 3px; min-height: 30px; }
+.late { border-top: 1px solid var(--line); border-bottom: 0; }
 .gutter { position: relative; }
 .gutter span { position: absolute; right: 6px; transform: translateY(-50%); font-size: 11px; color: var(--muted); }
 .col { position: relative; border-left: 1px solid var(--line);
@@ -153,6 +154,7 @@ dialog a.btn { text-decoration: none; display: inline-flex; align-items: center;
       <button class="btn" id="prev" type="button">‹ Earlier week</button>
       <button class="btn" id="today" type="button">This week</button>
       <button class="btn" id="next" type="button">Later week ›</button>
+      <button class="btn" id="hours" type="button" hidden>Show all hours</button>
       <button class="btn" id="refresh" type="button">Read again</button>
     </div>
   </div>
@@ -229,6 +231,7 @@ let stamp = 0;        // when that answer was produced
 let unsub = null;
 let turn = 0;         // discards answers for a week no longer on screen
 let retried = false;
+let allHours = false; // off: the grid opens at working hours
 
 const days = () => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
 const input = () => ({ start: weekStart, end: addDays(weekStart, 6) });
@@ -300,9 +303,17 @@ function draw() {
   const whMin = (t, d) => { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ""); return m ? Number(m[1]) * 60 + Number(m[2]) : d; };
   const open = whMin(wh && wh.start, 540), shut = whMin(wh && wh.end, 1080);
   let lo = Math.min(8 * 60, open), hi = Math.max(18 * 60, shut);
-  const perDay = list.map((day) => events.map((e) => segment(e, day)).filter(Boolean));
-  for (const s of perDay.flat()) { lo = Math.min(lo, s.a); hi = Math.max(hi, s.b); }
+  const whole = list.map((day) => events.map((e) => segment(e, day)).filter(Boolean));
+  if (allHours) for (const s of whole.flat()) { lo = Math.min(lo, s.a); hi = Math.max(hi, s.b); }
   lo = Math.floor(lo / 60) * 60; hi = Math.min(1440, Math.ceil(hi / 60) * 60);
+  // Outside the hours on show: listed in a strip above or below the grid, never dropped.
+  const early = whole.map((segs) => segs.filter((s) => s.b <= lo));
+  const late = whole.map((segs) => segs.filter((s) => s.a >= hi));
+  const perDay = whole.map((segs) => segs.filter((s) => s.b > lo && s.a < hi).map((s) => ({ e: s.e, a: Math.max(s.a, lo), b: Math.min(s.b, hi) })));
+  const outside = early.flat().length + late.flat().length;
+  const toggle = $("hours");
+  toggle.hidden = !allHours && !outside;
+  toggle.textContent = allHours ? "Working hours only" : `Show all hours (${outside} outside)`;
   const H = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--hour")) || 46;
   const y = (min) => ((min - lo) / 60) * H;
 
@@ -320,6 +331,12 @@ function draw() {
     for (const e of events) if (e.all_day && onDay(e, day)) cell.append(eventButton(e, "All day"));
     week.append(cell);
   }
+  const strip = (segs, label, cls) => {
+    if (!segs.flat().length) return;
+    week.append(el("div", "gut-all" + cls, label));
+    for (const day of segs) { const cell = el("div", "allday" + cls); for (const s of day) cell.append(eventButton(s.e, hours(s.e))); week.append(cell); }
+  };
+  strip(early, `before ${clock(lo)}`, "");
   const gutter = el("div", "gutter");
   gutter.style.height = `${y(hi)}px`;
   for (let m = lo + 60; m < hi; m += 60) { const s = el("span", "", clock(m)); s.style.top = `${y(m)}px`; gutter.append(s); }
@@ -343,6 +360,7 @@ function draw() {
     if (day === today.key && today.min >= lo && today.min <= hi) { const n = el("div", "now"); n.style.top = `${y(today.min)}px`; col.append(n); }
     week.append(col);
   });
+  strip(late, `after ${clock(hi)}`, " late");
 
   // the day list
   const agenda = $("agenda");
@@ -508,6 +526,7 @@ $("prev").addEventListener("click", () => { weekStart = addDays(weekStart, -7); 
 $("next").addEventListener("click", () => { weekStart = addDays(weekStart, 7); watch(); });
 $("today").addEventListener("click", () => { weekStart = mondayOf(at(Date.now()).key); watch(); });
 $("refresh").addEventListener("click", refresh);
+$("hours").addEventListener("click", () => { allHours = !allHours; draw(); });
 setInterval(() => { if (data) draw(); }, 60000);
 
 draw();
