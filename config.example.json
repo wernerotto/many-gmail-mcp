@@ -1,0 +1,53 @@
+{
+  "accounts": [
+    {
+      "alias": "personal",
+      "email": "you@gmail.com",
+      "name": "Your Name",
+      "use_for": [
+        "coaching",
+        "family"
+      ],
+      "calendar": "book"
+    },
+    {
+      "alias": "work",
+      "email": "you@yourcompany.com",
+      "name": "Your Name",
+      "use_for": [
+        "clients"
+      ],
+      "mail": "draft",
+      "read_mail": true,
+      "calendar": "book",
+      "send_as": [
+        {
+          "email": "sales@yourcompany.com",
+          "name": "Your Company Sales",
+          "use_for": [
+            "leads"
+          ]
+        }
+      ]
+    },
+    {
+      "alias": "club",
+      "email": "you@yourclub.org",
+      "mail": "off",
+      "calendars": [
+        "primary"
+      ]
+    }
+  ],
+  "settings": {
+    "working_hours": {
+      "start": "09:00",
+      "end": "18:00"
+    },
+    "weekends": false,
+    "default_days": 7,
+    "slot_minutes": 30,
+    "busy_copy_days": 60,
+    "ignore_markers": []
+  }
+}
