@@ -96,7 +96,7 @@ form.inline{display:inline}
 .mock-grid span{display:block;padding:4px 6px;border-radius:6px;line-height:1.25;white-space:nowrap;text-overflow:ellipsis;border-left:3px solid var(--c);background:color-mix(in srgb,var(--c) 16%,#fff);overflow:hidden}.mock-grid .x{outline:2px solid var(--bad);outline-offset:-1px;position:relative}
 .flag{display:inline-flex;align-items:center;gap:.35rem;padding:.3rem .8rem;border-radius:99px;font-weight:600;font-size:.85rem}.flag.bad{background:var(--bad-tint);color:var(--bad)}.flag.ok{background:var(--tint);color:var(--accent-2)}
 .sechead{max-width:40rem;margin-bottom:2.2rem}.sechead h2{font-size:clamp(1.7rem,3.2vw,2.3rem);margin-top:.7rem}
-.trio{display:grid;grid-template-columns:repeat(3,1fr);gap:1.2rem}.trio .card{padding:1.6rem}.trio .badge{margin-bottom:1rem}.trio p{color:var(--soft);margin:0}
+.trio{display:grid;grid-template-columns:repeat(3,1fr);gap:1.2rem}@media (min-width:861px){.trio.five{grid-template-columns:repeat(6,1fr)}.trio.five>*{grid-column:span 2}.trio.five>:nth-child(n+4){grid-column:span 3}}.trio .card{padding:1.6rem}.trio .badge{margin-bottom:1rem}.trio p{color:var(--soft);margin:0}
 .duo{display:grid;grid-template-columns:1fr 1fr;gap:3rem;align-items:start}
 .cta{background:radial-gradient(ellipse 60% 90% at 50% 0%,rgba(255,255,255,.09),transparent 70%),var(--accent);color:#fff;text-align:center;padding:4.5rem 0}.cta h2{color:#fff;font-size:clamp(1.8rem,3.6vw,2.6rem)}.cta p{color:#c9dbd3;max-width:34rem;margin:.8rem auto 0}
 .cta a.btn{background:#fff;color:var(--accent);border-color:#fff;margin-top:1.6rem}.cta a.btn:hover{background:var(--tint);color:var(--accent)}
@@ -147,9 +147,11 @@ export function home(url) {
 
 <section class="band"><div class="wrap">
 <div class="sechead"><span class="eyebrow">What you get</span><h2>One place to see where your time really goes.</h2></div>
-<div class="trio">
+<div class="trio five">
 <div class="card"><span class="badge">${icon("calendar")}</span><h3>One week, every account</h3><p>Personal, company, side business: every calendar in one grid, each account in its own colour. Nothing to install.</p></div>
 <div class="card"><span class="badge bad">${icon("clash")}</span><h3>Double bookings marked</h3><p>Meetings that overlap across accounts are outlined in red and listed, so you see the problem before the day arrives.</p></div>
+<div class="card"><span class="badge">${icon("lock")}</span><h3>Busy blocks</h3><p>One click puts a private "Busy" entry in your other calendars for each meeting, so colleagues and booking tools see you as taken.</p></div>
+<div class="card"><span class="badge brass">${icon("arrow")}</span><h3>A free-time link</h3><p>Send one link that shows when you are free across every calendar. It shows free time only, never what your meetings are.</p></div>
 <div class="card"><span class="badge brass">${icon("spark")}</span><h3>An assistant that sees it all</h3><p>Add it to Claude and it finds time that is free everywhere, books in the right diary, and writes from the right address.</p></div>
 </div></div></section>
 
@@ -162,14 +164,14 @@ export function home(url) {
 <li><strong>Optional: add it to Claude</strong> as a custom connector, then ask about your week.<span class="copy">${esc(url)}/mcp</span></li></ol></div>
 <div class="card tinted"><div class="cardhead"><span class="badge" style="background:#fff">${icon("shield")}</span><h2>How your data is handled</h2></div>
 <ul class="ticks">
-<li>${icon("check", 18)}<span>Your mail and calendar are read from Google only when you or your assistant ask, and passed straight on.</span></li>
+<li>${icon("check", 18)}<span>Your mail and calendar are read from Google only when you or your assistant ask, or someone opens your free-time link, and passed straight on.</span></li>
 <li>${icon("check", 18)}<span>We store your settings and the Google sign-ins needed to do that, encrypted. No mail and no calendar content is stored.</span></li>
 <li>${icon("check", 18)}<span>You choose the access for each account, and Google asks you to confirm exactly that.</span></li>
 <li>${icon("check", 18)}<span>Remove an account or delete everything at any time, in one step.</span></li></ul>
 <p class="small" style="margin-top:.9rem"><a href="/privacy">Read the privacy policy</a> · <a href="https://github.com/wernerotto/many-gmail-mcp">Read the code</a></p></div>
 </div></section>
 
-<section class="cta"><div class="wrap"><h2>See your whole week in one place.</h2><p>Sign in with Google, add your accounts, and your week is there. It only looks: nothing in your calendars changes.</p><a class="btn" href="/calendar">See your week ${icon("arrow", 18)}</a></div></section>`, { kind: "landing" });
+<section class="cta"><div class="wrap"><h2>See your whole week in one place.</h2><p>Sign in with Google, add your accounts, and your week is there. Nothing in your calendars changes unless you ask for it.</p><a class="btn" href="/calendar">See your week ${icon("arrow", 18)}</a></div></section>`, { kind: "landing" });
 }
 
 export function privacy(url) {
@@ -180,10 +182,11 @@ export function privacy(url) {
 <li><strong>Your email address</strong>, to know who you are and to confirm which account was added.</li>
 <li><strong>Google Calendar:</strong> reading events on your own calendars. Creating events only on accounts where you allow booking.</li>
 <li><strong>Gmail:</strong> creating drafts and sending mail on accounts where mail is on. Searching and reading mail only on accounts where you switch reading on.</li></ul></div>
-<div class="card"><h2>How we use it</h2><p>We use this access for one purpose: to carry out what your AI assistant asks through this service, such as showing your merged calendar, checking a time, booking a meeting, or drafting, sending or reading an email. Mail and calendar content is fetched from Google at that moment and returned to your assistant. Your assistant then handles it under its own provider's terms.</p>
+<div class="card"><h2>How we use it</h2><p>We use this access for one purpose: to carry out what you or your AI assistant ask through this service, such as showing your merged calendar, checking a time, booking a meeting, or drafting, sending or reading an email. Mail and calendar content is fetched from Google at that moment and returned to your assistant. Your assistant then handles it under its own provider's terms.</p>
+<p>Two features act only if you switch them on. <strong>Busy blocks</strong>: when you press the button, we read your calendars and add private entries called "Busy" to the accounts you allowed changes on, at the times of meetings in your other accounts. They carry no meeting details, and we change or remove only entries we added. <strong>The free-time link</strong>: when someone opens your link, we read your calendars and show them the times you are free inside your working hours, and the name you chose to show. We never show them meeting names, details, or which accounts you have. We keep that list of free times in memory for up to five minutes so the page loads quickly. You can replace the link or switch it off at any time.</p>
 <p>We do not use your Google data for advertising, do not sell it, do not use it to train AI models, and no person at ${BRAND.by} reads it, except where you ask us to for support, where needed for security, or where the law requires it.</p></div>
 <div class="card"><h2>What we store</h2><ul>
-<li>Your settings: account nicknames, what each is used for, your time zone and working hours.</li>
+<li>Your settings: account nicknames, what each is used for, your time zone and working hours, when you last updated busy blocks and, if you switch it on, your free-time link and its settings.</li>
 <li>The email address of each account and the long-lived Google sign-in (refresh token) needed to act for it.</li></ul>
 <p>Each person's record is encrypted before it is stored, in Google Cloud in the European Union. We store no mail content and no calendar content. Our server logs record that a request happened and any error, never the content of mail or events.</p></div>
 <div class="card"><h2>Who we share it with</h2><p>Nobody, other than Google (whose APIs we call for you), the cloud provider that hosts the service (Google Cloud), and the AI assistant you connected, which receives the answers to its requests.</p></div>

@@ -35,10 +35,23 @@ globalThis.fetch = async (input, init = {}) => {
   if (url.startsWith("https://oauth2.googleapis.com/revoke")) { revoked.push(new URLSearchParams(init.body).get("token")); return json({}); }
   if (url.includes("/calendars/primary?fields=timeZone")) return json({ timeZone: "America/New_York" });
   if (url.includes("/users/me/calendarList")) return json({ items: [{ id: "main" }] });
+  const cara = /sub-cara-(home|work)/.exec(String(init.headers?.authorization))?.[1];
+  if (cara && url.includes("/calendars/primary/events")) {
+    const mine = copies[cara];
+    if (init.method === "DELETE") { const id = decodeURIComponent(url.split("/events/")[1]); copies[cara] = mine.filter((c) => c.id !== id); return new Response(null, { status: 204 }); }
+    if (init.method === "POST") { const made = { id: `copy-${mine.length}-${Date.now()}`, ...JSON.parse(init.body) }; mine.push(made); return json(made); }
+    return json({ items: mine });
+  }
+  if (cara && url.includes("/calendars/main/events")) return json({ items: cara === "home" ? [{ id: "c1", summary: "Secret plan", start: { dateTime: new Date(caraDay + 15 * 3600000).toISOString() }, end: { dateTime: new Date(caraDay + 16 * 3600000).toISOString() } }] : [] });
   if (url.includes("/calendars/main/events")) return json({ items: [{ id: "e1", summary: `Meeting of ${String(init.headers.authorization).slice(10)}`, start: { dateTime: "2026-12-17T15:00:00Z" }, end: { dateTime: "2026-12-17T16:00:00Z" } }] });
   if (url.startsWith("https://")) throw new Error(`unexpected call to ${url}`);
   return realFetch(input, init);
 };
+
+// Cara's one meeting is on the next working day after today, 15:00-16:00 UTC (10:00-11:00 in New York).
+const copies = { home: [], work: [] };
+let caraDay = Math.floor(Date.now() / 86400000) * 86400000 + 86400000;
+while ([0, 6].includes(new Date(caraDay).getUTCDay())) caraDay += 86400000;
 
 /* ---------- a browser with a cookie jar ---------- */
 function browser() {
@@ -255,4 +268,94 @@ test("week page: one grid for every account, clashes marked, drawn in the person
   assert.match(html, /could not be read: old/);
   assert.match(html, /href="\/calendar\?week=2026-12-07"/);
   assert.match(calendarPage({ ...data, events: [], clashes: [], unread: [] }, week), /No double bookings this week/);
+});
+
+test("busy blocks and the free-time link: private entries in the other calendar, free time and nothing else in public", async () => {
+  const backend = memoryBackend();
+  const B = "http://localhost:8794";
+  const server = serviceApp({ url: B, secret: SECRET, google: { id: "client-id", secret: "client-secret" }, backend }).listen(8794);
+  const c = browser();
+  const go = (path, options) => c.go(path.startsWith("http") ? path : B + path, options);
+  const post = async (path, body) => go(path, { method: "POST", body: { csrf: c.csrf((await go("/accounts")).text), ...body } });
+  try {
+    const add = async (alias, who) => {
+      const step = await post("/accounts/add", { alias, mail: "off", calendar: "book" });
+      await c.viaGoogle(step, who);
+    };
+    // viaGoogle goes through BASE; point it at this server instead.
+    c.viaGoogle = async (step, who) => {
+      const ask = new URL(step.to);
+      const code = randomBytes(8).toString("hex");
+      grants.set(code, { ...who, scope: ask.searchParams.get("scope"), refresh: `refresh-${who.sub}-${code}` });
+      return { back: await go(`/google/callback?code=${code}&state=${encodeURIComponent(ask.searchParams.get("state"))}`) };
+    };
+    const g = await c.viaGoogle(await go((await go("/accounts")).to), { sub: "sub-cara", email: "cara@example.com" });
+    assert.equal(g.back.to, "/accounts");
+
+    // One account is not enough for busy blocks.
+    await add("home", { sub: "sub-cara-home", email: "cara@home.example" });
+    assert.match((await go("/accounts")).text, /needs at least two accounts with a calendar/);
+    assert.equal((await post("/busy", { do: "sync" })).status, 400);
+    await add("work", { sub: "sub-cara-work", email: "cara@work.example" });
+
+    // A form without its token changes nothing.
+    assert.equal((await go("/busy", { method: "POST", body: { do: "sync" } })).status, 403);
+    assert.equal((await go("/share", { method: "POST", body: { do: "save" } })).status, 403);
+
+    // Preview changes nothing; updating adds one private "Busy" entry where the meeting is not.
+    let out = await post("/busy", { do: "preview" });
+    assert.match(out.text, /Preview: nothing was changed/);
+    assert.match(out.text, /work: 1 would be added, 0 would be removed, 0 already in place/);
+    assert.match(out.text, /home: 0 would be added/);
+    assert.equal(copies.work.length + copies.home.length, 0);
+    out = await post("/busy", { do: "sync" });
+    assert.match(out.text, /Busy blocks updated/);
+    assert.match(out.text, /Last updated/);
+    assert.equal(copies.home.length, 0);
+    assert.equal(copies.work.length, 1);
+    assert.equal(copies.work[0].summary, "Busy");
+    assert.equal(copies.work[0].visibility, "private");
+    assert.ok(!JSON.stringify(copies.work[0]).includes("Secret"), "the entry says nothing about the meeting");
+    assert.match((await post("/busy", { do: "sync" })).text, /work: 0 added, 0 removed, 1 already in place/);
+    assert.equal(copies.work.length, 1);
+
+    // The free-time link: anyone holding it sees free time in her zone, and nothing else.
+    assert.equal((await realFetch(`${B}/free/${"a".repeat(20)}`)).status, 404);
+    assert.equal((await realFetch(`${B}/free/nope`)).status, 404);
+    await post("/share", { do: "save", name: "Cara <b>", days: "7", minutes: "30" });
+    const link = () => go("/accounts").then((r) => /href="(\/free\/[A-Za-z0-9_-]{20})"/.exec(r.text)?.[1]);
+    const first = await link();
+    assert.ok(first);
+    let res = await realFetch(B + first);
+    let page = await res.text();
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("x-robots-tag"), /noindex/);
+    assert.match(page, /Cara &#60;b&#62;'s free time/);
+    assert.match(page, /America\/New_York/);
+    assert.match(page, /09:00–10:00/, "free before the meeting");
+    assert.match(page, /11:00–18:00/, "and after it");
+    assert.ok(!/Secret|cara@|home|work\.example/.test(page), "no titles, accounts or addresses");
+    const stored = [...backend.rows.entries()].flat().join(" ");
+    assert.ok(!stored.includes(first.slice(6)), "the link is not stored where it can be read");
+
+    // A new link stops the old one; switching off stops it altogether.
+    await post("/share", { do: "new", name: "Cara", days: "14", minutes: "60" });
+    const second = await link();
+    assert.notEqual(second, first);
+    assert.equal((await realFetch(B + first)).status, 404);
+    assert.equal((await realFetch(B + second)).status, 200);
+    await post("/share", { do: "off" });
+    assert.equal((await realFetch(B + second)).status, 404);
+    assert.equal(await link(), undefined);
+
+    // Removing takes out only what this service put in; deleting the record ends the link too.
+    assert.match((await post("/busy", { do: "remove" })).text, /work: 1 busy blocks removed/);
+    assert.equal(copies.work.length, 0);
+    await post("/share", { do: "save" });
+    const third = await link();
+    const before = backend.rows.size;
+    await post("/delete", { sure: "1" });
+    assert.equal(backend.rows.size, before - 2, "her record and the link's pointer both go");
+    assert.equal((await realFetch(B + third)).status, 404);
+  } finally { server.close(); copies.home = []; copies.work = []; }
 });
