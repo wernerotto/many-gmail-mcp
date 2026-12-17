@@ -7,7 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 const KEY = randomBytes(24).toString("base64url");
 process.env.MANY_GMAIL_BUNDLE = JSON.stringify({ config: { accounts: [{ alias: "one", email: "one@example.com", use_for: ["coaching"] }] }, client: { id: "x", secret: "y" }, tokens: {} });
-const { hostedApp, signer } = await import("../src/hosted.mjs");
+const { hostedApp, hostedApps, signer } = await import("../src/hosted.mjs");
 
 test("hosted mode: nothing without the access key, everything with it", async () => {
 const server = hostedApp({ url: "http://localhost:8791", accessKey: KEY }).listen(8791);
@@ -59,4 +59,19 @@ try {
 
 test("hosted mode refuses to start with a short access key", () => {
   assert.throws(() => hostedApp({ url: "http://localhost:8791", accessKey: "short" }), /at least 24/);
+});
+
+test("several addresses: each gets its own sign-in pages, picked by the Host header", async () => {
+  const http = await import("node:http");
+  const two = hostedApps({ urls: ["https://one.example", "https://two.example"], accessKey: KEY }).listen(8792);
+  const issuer = (host) => new Promise((resolve, reject) => {
+    http.get({ port: 8792, path: "/.well-known/oauth-authorization-server", headers: host ? { host } : {} }, (res) => {
+      let body = ""; res.on("data", (c) => (body += c)); res.on("end", () => resolve(JSON.parse(body).issuer));
+    }).on("error", reject);
+  });
+  try {
+    assert.equal(await issuer("one.example"), "https://one.example/");
+    assert.equal(await issuer("two.example"), "https://two.example/");
+    assert.equal(await issuer("other.example"), "https://one.example/");
+  } finally { two.close(); }
 });

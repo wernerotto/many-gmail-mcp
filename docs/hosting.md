@@ -83,7 +83,7 @@ You are sent to the approval page; enter the access key once.
 
 | Variable | Meaning |
 | --- | --- |
-| `MANY_GMAIL_URL` | The server's public address, without a path. Required |
+| `MANY_GMAIL_URL` | The server's public address, without a path. Required. Several addresses, separated by spaces, are all served, so you can add your own domain without cutting off assistants connected at the old address |
 | `MANY_GMAIL_ACCESS_KEY` | The owner's key, at least 24 characters. Required |
 | `MANY_GMAIL_BUNDLE` | Output of `many-gmail bundle` |
 | `TZ` | Time zone for working hours and dates, e.g. `Europe/Lisbon` |

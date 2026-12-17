@@ -172,7 +172,7 @@ export function hostedApp({ url, accessKey }) {
   app.disable("x-powered-by");
   app.set("trust proxy", 1); // one proxy in front (Cloud Run), so req.ip is the caller
   app.use((_req, res, next) => {
-    res.set({ "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https: http://localhost:* http://127.0.0.1:*" });
+    res.set({ "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src https://lutenant.com; form-action 'self' https: http://localhost:* http://127.0.0.1:*" });
     next();
   });
   app.get("/health", (_req, res) => res.type("text").send("ok"));
@@ -200,11 +200,26 @@ export function hostedApp({ url, accessKey }) {
   return app;
 }
 
+/**
+ * One server answering at several public addresses (say the cloud's own and your domain), so
+ * a move to a new address does not cut off assistants still connected at the old one. Each
+ * address gets its own sign-in pages; the caller's Host header picks one, the first by default.
+ */
+export function hostedApps({ urls, accessKey }) {
+  const apps = urls.map((url) => ({ host: new URL(url).host.toLowerCase(), app: hostedApp({ url, accessKey }) }));
+  if (apps.length === 1) return apps[0].app;
+  const front = express();
+  front.disable("x-powered-by");
+  front.use((req, res, next) => (apps.find((a) => a.host === String(req.headers.host || "").toLowerCase()) || apps[0]).app(req, res, next));
+  return front;
+}
+
 export function startHosted() {
   const url = process.env.MANY_GMAIL_URL;
-  if (!url) throw new Error("MANY_GMAIL_URL must be the public address of this server, e.g. https://many-gmail-123.europe-west1.run.app");
+  const urls = (url || "").split(/[\s,]+/).filter(Boolean);
+  if (!urls.length) throw new Error("MANY_GMAIL_URL must be the public address of this server, e.g. https://many-gmail-123.europe-west1.run.app");
   if (!bundle()) console.error("Warning: MANY_GMAIL_BUNDLE is not set; using the settings folder on this machine.");
   loadConfig(); // fail at start-up, not on the first request, if the settings are broken
   const port = Number(process.env.PORT) || 8080;
-  hostedApp({ url, accessKey: process.env.MANY_GMAIL_ACCESS_KEY }).listen(port, () => console.error(`many-gmail hosted on port ${port} for ${url}`));
+  hostedApps({ urls, accessKey: process.env.MANY_GMAIL_ACCESS_KEY }).listen(port, () => console.error(`many-gmail hosted on port ${port} for ${urls.join(" and ")}`));
 }
