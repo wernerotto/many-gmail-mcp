@@ -184,9 +184,17 @@ export function serviceApp({ url, secret, google, backend }) {
     const csrf = esc(csrfFor(user));
     const full = user.accounts.length >= MAX_ACCOUNTS;
     const hours = { start: "09:00", end: "18:00", ...user.settings?.working_hours };
+    const nextStep = `<div class="card"><h2>Next: add ${esc(BRAND.short)} to Claude</h2>
+<p>Your accounts are ready. Nothing happens until an assistant is connected, so finish with these steps:</p>
+<ol><li>In Claude, open <strong>Settings</strong>, then <strong>Connectors</strong>, and choose <strong>Add custom connector</strong>.</li>
+<li>Give it the name <strong>${esc(BRAND.short)}</strong> and paste this address:<br><code>${esc(mcpUrl.href)}</code></li>
+<li>Choose <strong>Connect</strong>. Claude opens this site once so you can approve the link.</li>
+<li>Start a new chat and ask: <em>What does my week look like across all my accounts?</em></li></ol>
+<p class="dim small">Custom connectors need a paid Claude plan. Other assistants that support MCP connectors can use the same address.</p></div>`;
     return page("Your accounts", `
 <h1>Your accounts</h1><p class="dim">Signed in as ${esc(user.email)}.</p>
 ${error ? `<div class="card"><p class="err" role="alert">${esc(error)}</p></div>` : ""}
+${!back && user.accounts.length ? nextStep : ""}
 ${back ? `<div class="card"><p>When your accounts are as you want them, go back and finish connecting your assistant.</p><a class="btn" href="${esc(back)}">Back to connecting</a></div>` : ""}
 <div class="card"><h2>Google accounts (${user.accounts.length} of ${MAX_ACCOUNTS})</h2>
 ${user.accounts.map((a) => `<div class="acct row"><div>${accountLine(a)}</div><form class="inline" method="post" action="/accounts/remove"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="alias" value="${esc(a.alias)}"><input type="hidden" name="back" value="${esc(back || "")}"><button class="plain" type="submit">Remove</button></form></div>`).join("") || `<p class="dim">None yet. Add the first one below.</p>`}
@@ -206,7 +214,7 @@ ${user.accounts.map((a) => `<div class="acct row"><div>${accountLine(a)}</div><f
 <label for="end">Working day ends</label><input id="end" name="end" type="text" required pattern="[0-2]?[0-9]:[0-5][0-9]" value="${esc(hours.end)}">
 <label class="tick"><input type="checkbox" name="weekends" value="1"${user.settings?.weekends ? " checked" : ""}> Offer free time at weekends</label>
 <button type="submit">Save</button></form></div>
-<div class="card"><h2>Connect your assistant</h2><p>In Claude: Settings, Connectors, add a custom connector with <code>${esc(mcpUrl.href)}</code></p></div>
+${user.accounts.length ? "" : `<div class="card"><h2>Then connect your assistant</h2><p class="dim">Once you have added an account, this page shows how to add ${esc(BRAND.short)} to Claude.</p></div>`}
 <div class="card"><h2>Sign out and delete</h2>
 <form class="inline" method="post" action="/signout"><input type="hidden" name="csrf" value="${csrf}"><button class="plain" type="submit">Sign out here</button></form>
 <form class="inline" method="post" action="/signout-everywhere"><input type="hidden" name="csrf" value="${csrf}"><button class="plain" type="submit">Disconnect every assistant</button></form>
