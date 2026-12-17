@@ -21,12 +21,12 @@ button.plain{background:transparent;color:var(--ink);border-color:var(--dim)}but
 .row{display:flex;flex-wrap:wrap;gap:.6rem 1rem;align-items:center;justify-content:space-between}.acct{border-top:1px solid var(--line);padding:.7rem 0}.acct:first-of-type{border-top:0}
 footer{color:var(--dim);font-size:.9rem;display:flex;flex-wrap:wrap;gap:.4rem 1rem}form.inline{display:inline}`;
 
-export function page(title, body) {
+export function page(title, body, { wide = false } = {}) {
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · ${BRAND.short}</title><style>${STYLE}</style>
-<main><header class="top"><img src="${BRAND.icon}" alt="" width="28" height="28"><a href="/">${BRAND.title}</a></header>
+<main${wide ? ' class="wide"' : ""}><header class="top"><img src="${BRAND.icon}" alt="" width="28" height="28"><a href="/">${BRAND.title}</a></header>
 ${body}
-<footer><a href="/">About</a><a href="/accounts">Your accounts</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="${BRAND.site}">${BRAND.by}</a></footer></main></html>`;
+<footer><a href="/">About</a><a href="/calendar">Your week</a><a href="/accounts">Your accounts</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="${BRAND.site}">${BRAND.by}</a></footer></main></html>`;
 }
 
 export const notice = (title, text, status = "") => page(title, `<div class="card"><h1>${esc(title)}</h1><p${status ? ` class="${status}" role="alert"` : ""}>${esc(text)}</p><p><a href="/accounts">Go to your accounts</a></p></div>`);

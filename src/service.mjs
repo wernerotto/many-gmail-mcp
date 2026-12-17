@@ -10,10 +10,12 @@ import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middlew
 import { getOAuthProtectedResourceMetadataUrl, mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import express from "express";
-import { HubError, MAX_ACCOUNTS, calendarMode, checkConfig, mailMode, readsMail } from "./config.mjs";
+import { calendarData, readAll } from "./calendar.mjs";
+import { HubError, MAX_ACCOUNTS, calendarMode, checkConfig, loadConfig, mailMode, readsMail } from "./config.mjs";
 import { TOKEN_URL, scopesFor } from "./google.mjs";
 import { signer } from "./hosted.mjs";
 import { createServer } from "./server.mjs";
+import { calendarPage, weekOf } from "./service-calendar.mjs";
 import { BRAND, esc, home, notice, page, privacy, terms } from "./service-pages.mjs";
 import { firestoreBackend, memoryBackend, userId, userStore } from "./store.mjs";
 import { withTenant } from "./tenant.mjs";
@@ -193,6 +195,7 @@ export function serviceApp({ url, secret, google, backend }) {
 <p class="dim small">Custom connectors need a paid Claude plan. Other assistants that support MCP connectors can use the same address.</p></div>`;
     return page("Your accounts", `
 <h1>Your accounts</h1><p class="dim">Signed in as ${esc(user.email)}.</p>
+${!back && user.accounts.some((a) => calendarMode(a) !== "off") ? `<div class="card row"><div><h2>Your week, all calendars as one</h2><p class="dim" style="margin:0">See every connected calendar together, with double bookings marked.</p></div><a class="btn" href="/calendar">Open your week</a></div>` : ""}
 ${error ? `<div class="card"><p class="err" role="alert">${esc(error)}</p></div>` : ""}
 ${!back && user.accounts.length ? nextStep : ""}
 ${back ? `<div class="card"><p>When your accounts are as you want them, go back and finish connecting your assistant.</p><a class="btn" href="${esc(back)}">Back to connecting</a></div>` : ""}
@@ -306,6 +309,25 @@ ${user.accounts.length ? `<div class="card"><p class="dim small">After you allow
     if (!user) return res.redirect(302, `/signin?next=${encodeURIComponent(local(req.originalUrl))}`);
     const back = typeof req.query.back === "string" && req.query.back.startsWith("/connect?") ? req.query.back : "";
     html(res, accountsPage(user, { back }));
+  });
+
+  // Every connected calendar as one week, for the signed-in person only. Read-only.
+  app.get("/calendar", async (req, res) => {
+    const user = await me(req);
+    if (!user) return res.redirect(302, `/signin?next=${encodeURIComponent(local(req.originalUrl))}`);
+    if (!user.accounts.some((a) => calendarMode(a) !== "off")) return res.redirect(302, "/accounts");
+    try {
+      const body = await withTenant(tenantFor(user), async () => {
+        const config = loadConfig();
+        const week = weekOf(typeof req.query.week === "string" ? req.query.week : "", user.zone || "UTC");
+        const all = await readAll(config.accounts, week.from, week.to, config.settings.ignore_markers);
+        return calendarPage(calendarData(all, { from: week.from, to: week.to, zone: user.zone || "UTC", settings: config.settings }), week, { email: user.email });
+      });
+      html(res, body);
+    } catch (error) {
+      console.error(error.message);
+      html(res, notice("Your week could not be shown", error instanceof HubError ? error.message : "Something went wrong reading your calendars. Try again in a moment.", "err"), 502);
+    }
   });
 
   const backTo = (req) => (typeof req.body.back === "string" && req.body.back.startsWith("/connect?") ? req.body.back : "");

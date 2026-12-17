@@ -220,3 +220,39 @@ test("shared service: each person signs in, adds accounts and reaches only their
     assert.match((await b.go("/accounts")).to, /^\/signin/);
   } finally { server.close(); }
 });
+
+test("week page: one grid for every account, clashes marked, drawn in the person's zone", async () => {
+  const { weekOf, calendarPage } = await import("../src/service-calendar.mjs");
+  const zone = "Europe/Dublin";
+  const week = weekOf("2026-12-17", zone);
+  assert.equal(week.date, "2026-12-14", "the week starts on Monday");
+  assert.equal(week.prev, "2026-12-07");
+  assert.equal(week.next, "2026-12-21");
+  assert.equal(week.to - week.from, 7 * 24 * 3600000);
+  assert.equal(weekOf("not a date", zone, Date.UTC(2026, 11, 20, 23, 30)).date, "2026-12-14", "a bad date means this week");
+
+  const at = (d, h, mi = 0) => Date.UTC(2026, 11, d, h, mi);
+  const event = (title, start, end, accounts, extra = {}) => ({ title, start, end, all_day: false, busy: true, tentative: false, clash: false, accounts, location: "", link: "", ...extra });
+  const data = {
+    from: week.from, to: week.to, zone, generated: 0, working_hours: { start: "09:00", end: "18:00" }, accounts: ["home", "work"], unread: [{ alias: "old", reason: "x" }],
+    events: [
+      event("Coaching <call>", at(16, 10), at(16, 11), ["home"], { clash: true }),
+      event("Sales call", at(16, 10, 30), at(16, 11, 30), ["work"], { clash: true, link: "https://calendar.google.com/x" }),
+      event("Late dinner", at(18, 21), at(18, 22, 30), ["home"], { busy: false }),
+      { ...event("Holiday", at(17, 0), at(19, 0), ["home"]), all_day: true, first_day: "2026-12-17", last_day: "2026-12-18" },
+    ],
+    clashes: [[0, 1]],
+  };
+  const html = calendarPage(data, week, { email: "anna@example.com" });
+  assert.match(html, /1 double booking this week/);
+  assert.match(html, /Coaching &#60;call&#62;/, "titles are escaped");
+  assert.ok(!html.includes("<call>"));
+  assert.equal(html.match(/class="ev clash"/g).length, 2);
+  assert.match(html, /--l:50\.00%;--w:50\.00%/, "overlapping meetings sit side by side");
+  assert.match(html, /class="ev free"/);
+  assert.match(html, /22:00<\/i>/, "the grid stretches to hold a late meeting");
+  assert.equal(html.match(/<b>Holiday<\/b>/g).length, 2, "an all-day event shows on each of its days");
+  assert.match(html, /could not be read: old/);
+  assert.match(html, /href="\/calendar\?week=2026-12-07"/);
+  assert.match(calendarPage({ ...data, events: [], clashes: [], unread: [] }, week), /No double bookings this week/);
+});
