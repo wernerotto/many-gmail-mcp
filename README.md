@@ -1,6 +1,6 @@
 # Many Gmail
 
-<img src="assets/icon.png" alt="" width="20" height="20"> Built and maintained by [Lutenant](https://lutenant.com). Open source, MIT. Listed in the [MCP registry](https://registry.modelcontextprotocol.io) as `com.lutenant/many-gmail`.
+![Lutenant](assets/icon.png) Built and maintained by [Lutenant](https://lutenant.com). Open source, MIT. Listed in the [MCP registry](https://registry.modelcontextprotocol.io) as `com.lutenant/many-gmail`.
 
 One [MCP](https://modelcontextprotocol.io) server for up to five Google accounts. Your AI
 assistant gets one set of tools that
@@ -62,6 +62,10 @@ npm link
 ```
 
 `npm link` puts the `many-gmail` command on your path.
+
+Installed it as a Claude Code plugin instead? Skip the clone. Wherever the steps below say
+`many-gmail`, type `npx -y github:wernerotto/many-gmail-mcp` (for example
+`npx -y github:wernerotto/many-gmail-mcp connect personal`).
 
 ### 1. Create your Google app (once)
 
