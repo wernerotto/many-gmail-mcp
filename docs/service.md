@@ -26,6 +26,7 @@ owner's sign-ins behind an access key.
 | --- | --- |
 | `ONE_CALENDAR_URL` | The public address, without a path |
 | `ONE_CALENDAR_SECRET` | At least 32 random characters. Signs tokens and encrypts records; changing it ends every session and makes stored records unreadable |
+| `ONE_CALENDAR_TASK_KEY` | Optional, at least 32 random characters. With it, people can switch on automatic busy blocks: have a scheduler `POST /tasks/busy` with the header `x-task-key` (and any body, e.g. `{}`) about every half hour |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | A Google OAuth **Web application** client whose redirect address is `<ONE_CALENDAR_URL>/google/callback` |
 | `ONE_CALENDAR_PROJECT` | The Google Cloud project whose Firestore database holds the records |
 | `ONE_CALENDAR_STORE=memory` | Instead of a database: keep records in memory, for trying it out |
