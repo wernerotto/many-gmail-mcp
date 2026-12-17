@@ -445,3 +445,57 @@ test("shared calendars: a family calendar shows in the week and receives busy bl
     assert.ok(!(await go(week)).text.includes("School play"));
   } finally { server.close(); for (const key of Object.keys(danaCopies)) delete danaCopies[key]; }
 });
+
+test("automatic busy blocks: only for people who switch it on, only with the scheduler's key", async () => {
+  const backend = memoryBackend();
+  const B = "http://localhost:8796";
+  const KEY = "task-key-task-key-task-key-task-key-0123";
+  const server = serviceApp({ url: B, secret: SECRET, google: { id: "client-id", secret: "client-secret" }, backend, taskKey: KEY }).listen(8796);
+  const c = browser();
+  const go = (path, options) => c.go(path.startsWith("http") ? path : B + path, options);
+  const post = async (path, body) => go(path, { method: "POST", body: { csrf: c.csrf((await go("/accounts")).text), ...body } });
+  const viaGoogle = async (step, who) => {
+    const ask = new URL(step.to);
+    const code = randomBytes(8).toString("hex");
+    grants.set(code, { ...who, scope: ask.searchParams.get("scope"), refresh: `refresh-${who.sub}-${code}` });
+    return go(`/google/callback?code=${code}&state=${encodeURIComponent(ask.searchParams.get("state"))}`);
+  };
+  const task = (key) => realFetch(`${B}/tasks/busy`, { method: "POST", headers: key ? { "x-task-key": key } : {} });
+  try {
+    assert.equal((await task()).status, 404);
+    assert.equal((await task("wrong")).status, 404);
+    await viaGoogle(await go((await go("/accounts")).to), { sub: "sub-dana", email: "dana@example.com" });
+    await viaGoogle(await post("/accounts/add", { alias: "home", mail: "off", calendar: "book" }), { sub: "sub-dana-home", email: "dana@home.example" });
+    await viaGoogle(await post("/accounts/add", { alias: "work", mail: "off", calendar: "book" }), { sub: "sub-dana-work", email: "dana@work.example" });
+
+    // Off until she switches it on: a scheduled run touches nothing.
+    assert.match((await go("/accounts")).text, /Automatic updates: off/);
+    assert.deepEqual(await (await task(KEY)).json(), { people: 0, updated: 0, failed: 0, skipped: 0, left: 0 });
+    assert.equal(Object.values(danaCopies).flat().length, 0);
+
+    // Switching on updates at once; later runs repair what has changed.
+    let page = (await post("/busy", { do: "auto-on" })).text;
+    assert.match(page, /Automatic updates are on/);
+    assert.match(page, /Automatic updates: on/);
+    assert.equal(danaCopies["work/primary"].length, 1);
+    danaCopies["work/primary"] = [];
+    const run = await (await task(KEY)).json();
+    assert.deepEqual([run.people, run.updated, run.failed], [1, 1, 0]);
+    assert.equal(danaCopies["work/primary"].length, 1);
+    assert.ok(!JSON.stringify(run).includes("dana"), "the run's answer names nobody");
+
+    // Removing every block switches it off, so they do not come back.
+    await post("/busy", { do: "remove" });
+    assert.match((await go("/accounts")).text, /Automatic updates: off/);
+    assert.equal((await (await task(KEY)).json()).people, 0);
+    assert.equal(Object.values(danaCopies).flat().length, 0);
+
+    // Switching off by hand, and deleting the record, both take her off the list.
+    await post("/busy", { do: "auto-on" });
+    await post("/busy", { do: "auto-off" });
+    assert.equal((await (await task(KEY)).json()).people, 0);
+    await post("/busy", { do: "auto-on" });
+    await post("/delete", { sure: "1" });
+    assert.equal((await (await task(KEY)).json()).people, 0);
+  } finally { server.close(); for (const key of Object.keys(danaCopies)) delete danaCopies[key]; }
+});

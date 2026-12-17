@@ -4,7 +4,7 @@
 // accounts on the accounts page, choosing what each may do, and connects an assistant, which
 // gets a token tied to that person. Every request then runs with that person's record and
 // nobody else's. Records are stored encrypted; clients, codes and tokens are signed values.
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { InvalidGrantError, InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
@@ -34,6 +34,8 @@ const CLIENT_TTL = 3650 * DAY;
 const CALLS_PER_MINUTE = 240; // per person
 const BUSY_DAYS = 28; // how far ahead busy blocks are kept
 const FREE_CACHE = 5 * 60_000; // a shared free-time page is worked out at most this often
+const AUTO_LIST = "auto-busy"; // the record listing who switched on automatic busy blocks
+const AUTO_BUDGET = 240_000; // one scheduled run stops starting new people after this long
 
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_USER = "https://openidconnect.googleapis.com/v1/userinfo";
@@ -52,7 +54,7 @@ const CALENDAR = { book: "see the calendar and book", read: "see the calendar", 
 const can = (a) => [MAIL[mailMode(a)], readsMail(a) ? "read mail" : null, CALENDAR[calendarMode(a)]].filter(Boolean).join(", ");
 
 /** The whole web app, without listening. */
-export function serviceApp({ url, secret, google, backend }) {
+export function serviceApp({ url, secret, google, backend, taskKey }) {
   if (!secret || secret.length < 32) throw new Error("The service secret must be at least 32 random characters.");
   if (!google?.id || !google?.secret) throw new Error("The service needs a Google OAuth web client (id and secret).");
   const base = new URL(url);
@@ -184,6 +186,8 @@ export function serviceApp({ url, secret, google, backend }) {
 
   /* ---------- pages ---------- */
 
+  const when = (user, ms) => new Intl.DateTimeFormat("en-GB", { timeZone: user.zone || "UTC", dateStyle: "medium", timeStyle: "short" }).format(ms);
+  const autoReady = Boolean(taskKey);
   const accountLine = (a) => `<strong>${esc(a.alias)}</strong> · ${esc(a.email)}${a.use_for?.length ? ` · used for ${esc(a.use_for.join(", "))}` : ""}`;
   const extras = (a) => (a.calendars || []).map(calendarChoice).filter((c) => !c.primary).map((c) => `+ ${c.name || c.id}`);
   const chips = (a) => `<div class="chips">${[...can(a).split(", "), ...extras(a)].map((c) => `<span class="chip">${esc(c)}</span>`).join("")}</div>`;
@@ -218,9 +222,14 @@ ${has ? `<ol class="steps"><li>In Claude, open <strong>Settings</strong>, then <
     const busyCard = `<div class="card" id="busy"><div class="cardhead"><span class="badge">${icon("lock")}</span><h2>Busy blocks</h2></div>
 <p>When a meeting sits in one calendar, put a private entry called <strong>Busy</strong> at the same time in your others, so colleagues and booking tools see you as taken. Covers the next ${BUSY_DAYS} days.</p>
 <p class="dim small">Share a calendar with your family or a team? Choose <strong>Calendars</strong> next to an account to show it in your week and to put busy blocks into it, so the people who share it see when you are taken.</p>
-${busyReady ? `<p class="dim small">Blocks are added to: <strong>${esc(targets.map((t) => t.label).join(", "))}</strong>${calendars.length > bookable.length ? ` (the others are set to "see only")` : ""}. Only entries this service made are ever changed or removed, and nothing runs in the background: update again after your week changes.</p>
+${busyReady ? `<p class="dim small">Blocks are added to: <strong>${esc(targets.map((t) => t.label).join(", "))}</strong>${calendars.length > bookable.length ? ` (the others are set to "see only")` : ""}. Only entries this service made are ever changed or removed.</p>
 <form method="post" action="/busy">${hidden}<div class="actions"><button type="submit" name="do" value="sync">Update busy blocks now</button><button class="plain" type="submit" name="do" value="preview">Preview first</button><button class="plain" type="submit" name="do" value="remove">Remove all busy blocks</button></div></form>
-${user.busyAt ? `<p class="dim small" style="margin-top:.8rem">Last updated ${esc(new Intl.DateTimeFormat("en-GB", { timeZone: user.zone || "UTC", dateStyle: "medium", timeStyle: "short" }).format(user.busyAt))}.</p>` : ""}` : `<p class="dim small">${calendars.length > 1 ? `None of your accounts allows changes. Add one again with its calendar set to "See and book".` : "This needs two accounts with a calendar, or one account and a shared calendar chosen to receive busy blocks."}</p>`}</div>`;
+${user.busyAt ? `<p class="dim small" style="margin-top:.8rem">Last updated ${esc(when(user, user.busyAt))}.</p>` : ""}
+<hr><h3 style="font-family:var(--sans);font-size:1rem;font-weight:600;letter-spacing:0;margin:0 0 .3rem">Automatic updates: ${user.busyAuto ? "on" : "off"}</h3>
+${user.busyAuto ? `<p class="dim small">Your calendars are read about every half hour and the busy blocks brought up to date, without you pressing anything.</p>
+${user.busyError ? `<p class="err small" role="alert">${icon("alert", 16)} The last automatic update, ${esc(when(user, user.busyError.at))}, did not work: ${esc(user.busyError.text)}</p>` : ""}
+<form method="post" action="/busy">${hidden}<button class="plain small" type="submit" name="do" value="auto-off">Switch off automatic updates</button></form>` : `<p class="dim small">${autoReady ? "Switch this on and your calendars are read about every half hour to keep the busy blocks current as your week changes. Until then, nothing runs in the background." : "Not available on this copy of the service: update by hand after your week changes."}</p>
+${autoReady ? `<form method="post" action="/busy">${hidden}<button class="plain small" type="submit" name="do" value="auto-on">Switch on automatic updates</button></form>` : ""}`}` : `<p class="dim small">${calendars.length > 1 ? `None of your accounts allows changes. Add one again with its calendar set to "See and book".` : "This needs two accounts with a calendar, or one account and a shared calendar chosen to receive busy blocks."}</p>`}</div>`;
     const share = user.share;
     const options = (list, chosen, label) => list.map((v) => `<option value="${v}"${v === chosen ? " selected" : ""}>${label(v)}</option>`).join("");
     const shareFields = `<div class="fields"><div class="full"><label for="share-name">Name to show <span class="hint">(optional)</span></label><input id="share-name" name="name" type="text" maxlength="60" value="${esc(share?.name || "")}" placeholder="Sam" autocomplete="off"></div>
@@ -516,7 +525,14 @@ ${book ? `<hr><label for="busy_name">Your name on busy blocks in shared calendar
   app.post("/busy", form, async (req, res) => {
     const user = await poster(req, res);
     if (!user) return;
-    const act = ["sync", "preview", "remove"].includes(req.body.do) ? req.body.do : "preview";
+    const act = ["sync", "preview", "remove", "auto-on", "auto-off"].includes(req.body.do) ? req.body.do : "preview";
+    if (act === "auto-off") {
+      const { busyError: _gone, ...rest } = user;
+      await users.put(user.id, { ...rest, busyAuto: false });
+      await autoList((ids) => ids.filter((id) => id !== user.id));
+      return res.redirect(303, "/accounts#busy");
+    }
+    if (act === "auto-on" && !autoReady) return res.redirect(303, "/accounts#busy");
     const withCalendar = user.accounts.filter((x) => calendarMode(x) !== "off");
     const targets = busyTargets(user.accounts);
     if (!targets.length || (withCalendar.length < 2 && targets.length < 2)) {
@@ -529,15 +545,76 @@ ${book ? `<hr><label for="busy_name">Your name on busy blocks in shared calendar
       });
       let fresh = user;
       if (act !== "preview") {
-        fresh = { ...((await users.get(user.id)) || user), busyAt: act === "sync" ? Date.now() : undefined };
+        // Removing everything also stops automatic updates, or the blocks would come straight back.
+        const { busyError: _gone, ...latest } = (await users.get(user.id)) || user;
+        fresh = { ...latest, busyAt: act === "remove" ? undefined : Date.now(), busyAuto: act === "auto-on" ? true : act === "remove" ? false : latest.busyAuto };
         await users.put(user.id, fresh);
+        if (act === "auto-on") await autoList((ids) => [...ids.filter((id) => id !== user.id), user.id]);
+        if (act === "remove") await autoList((ids) => ids.filter((id) => id !== user.id));
       }
-      const title = act === "preview" ? "Preview: nothing was changed" : act === "remove" ? "Busy blocks removed" : "Busy blocks updated";
+      const title = act === "preview" ? "Preview: nothing was changed" : act === "remove" ? "Busy blocks removed" : act === "auto-on" ? "Automatic updates are on, and your busy blocks are up to date" : "Busy blocks updated";
       html(res, accountsPage(fresh, { report: { title, lines: lines.map((l) => l.replace(/busy copies/g, "busy blocks")) } }));
     } catch (error) {
       if (!(error instanceof HubError)) console.error(error.message);
       html(res, accountsPage(user, { error: error instanceof HubError ? error.message : "Busy blocks could not be updated. Some may have been changed: use Preview to see what is left to do." }), error instanceof HubError ? 400 : 502);
     }
+  });
+
+  /* ---------- automatic busy blocks: a scheduler calls this; it acts only for people who switched it on ---------- */
+  async function autoList(change) {
+    const ids = (await users.get(AUTO_LIST))?.ids || [];
+    if (!change) return ids;
+    const next = change(ids);
+    await users.put(AUTO_LIST, { ids: next });
+    return next;
+  }
+
+  const sameKey = (given) => {
+    const [a, b] = [hash(given), hash(taskKey)].map((v) => Buffer.from(v));
+    return Boolean(taskKey) && typeof given === "string" && timingSafeEqual(a, b);
+  };
+
+  app.post("/tasks/busy", async (req, res) => {
+    if (!sameKey(req.get("x-task-key"))) return res.status(404).end();
+    const started = Date.now();
+    const ids = await autoList();
+    const tally = { people: ids.length, updated: 0, failed: 0, skipped: 0, left: 0 };
+    const keep = [];
+    for (const [i, id] of ids.entries()) {
+      if (Date.now() - started > AUTO_BUDGET) {
+        tally.left = ids.length - i;
+        keep.unshift(...ids.slice(i)); // those not reached go first next time
+        break;
+      }
+      const user = await users.get(id);
+      if (!user?.busyAuto) continue; // gone or switched off: drop from the list
+      keep.push(id);
+      const targets = busyTargets(user.accounts);
+      if (!targets.length || (user.accounts.filter((a) => calendarMode(a) !== "off").length < 2 && targets.length < 2)) {
+        tally.skipped += 1;
+        continue;
+      }
+      let failure = null;
+      try {
+        await withTenant(tenantFor(user), async () => {
+          const config = loadConfig();
+          await syncBusyCopies({ ...config, settings: { ...config.settings, busy_copy_days: BUSY_DAYS } });
+        });
+      } catch (error) {
+        console.error(`automatic busy blocks: ${error instanceof HubError ? "a calendar could not be read or changed" : error.message}`);
+        failure = { at: Date.now(), text: error instanceof HubError ? error.message : "Something went wrong at Google. It will be tried again." };
+      }
+      // Save onto the newest record, so a change made meanwhile is not lost.
+      const latest = await users.get(id);
+      if (latest?.busyAuto) {
+        const { busyError: _old, ...rest } = latest;
+        await users.put(id, failure ? { ...rest, busyError: failure } : { ...rest, busyAt: Date.now() });
+      }
+      tally[failure ? "failed" : "updated"] += 1;
+    }
+    // Keep anyone who switched it on while this ran.
+    await autoList((now) => [...keep, ...now.filter((id) => !ids.includes(id))]);
+    res.json(tally);
   });
 
   /* ---------- the free-time link ---------- */
@@ -620,6 +697,7 @@ ${book ? `<hr><label for="busy_name">Your name on busy blocks in shared calendar
       await users.delete(shareId(user.share.token));
     }
     await users.delete(user.id);
+    if (user.busyAuto) await autoList((ids) => ids.filter((id) => id !== user.id));
     await Promise.all(user.accounts.map((a) => revoke(a.refresh_token)));
     setCookie(res, "s", "", 0);
     html(res, page("Deleted", `<div class="card" style="text-align:center;padding:2.2rem 1.8rem"><span class="badge" style="margin:0 auto 1rem">${icon("check")}</span><h1 style="font-size:1.7rem;margin-bottom:.6rem">Your record is deleted</h1><p>Every account, sign-in and setting has been erased, and our access at Google has been withdrawn. Assistants you had connected can no longer use the service.</p></div>`, { kind: "center" }));
@@ -694,6 +772,8 @@ export function startService() {
   const backend = env.ONE_CALENDAR_STORE === "memory" ? memoryBackend() : firestoreBackend({ project: env.ONE_CALENDAR_PROJECT });
   if (env.ONE_CALENDAR_STORE !== "memory" && !env.ONE_CALENDAR_PROJECT) throw new Error("ONE_CALENDAR_PROJECT must name the Google Cloud project that holds the database.");
   const port = Number(env.PORT) || 8080;
-  serviceApp({ url: env.ONE_CALENDAR_URL, secret: env.ONE_CALENDAR_SECRET, google: { id: env.GOOGLE_CLIENT_ID, secret: env.GOOGLE_CLIENT_SECRET }, backend })
+  if (env.ONE_CALENDAR_TASK_KEY && env.ONE_CALENDAR_TASK_KEY.length < 32) throw new Error("ONE_CALENDAR_TASK_KEY must be at least 32 random characters.");
+  // ONE_CALENDAR_TASK_KEY is optional: with it, a scheduler may POST /tasks/busy (header x-task-key) to keep busy blocks current.
+  serviceApp({ url: env.ONE_CALENDAR_URL, secret: env.ONE_CALENDAR_SECRET, google: { id: env.GOOGLE_CLIENT_ID, secret: env.GOOGLE_CLIENT_SECRET }, backend, taskKey: env.ONE_CALENDAR_TASK_KEY })
     .listen(port, () => console.error(`one-calendar service on port ${port} for ${env.ONE_CALENDAR_URL}`));
 }
