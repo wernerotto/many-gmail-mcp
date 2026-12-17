@@ -17,7 +17,7 @@ import { TOKEN_URL, scopesFor } from "./google.mjs";
 import { signer } from "./hosted.mjs";
 import { createServer } from "./server.mjs";
 import { calendarPage, weekOf } from "./service-calendar.mjs";
-import { BRAND, esc, home, notice, page, privacy, terms } from "./service-pages.mjs";
+import { BRAND, COLOURS, esc, home, icon, notice, page, privacy, terms } from "./service-pages.mjs";
 import { firestoreBackend, memoryBackend, userId, userStore } from "./store.mjs";
 import { withTenant } from "./tenant.mjs";
 import { validZone } from "./zone.mjs";
@@ -181,60 +181,77 @@ export function serviceApp({ url, secret, google, backend }) {
 
   /* ---------- pages ---------- */
 
-  const accountLine = (a) => `<strong>${esc(a.alias)}</strong> · ${esc(a.email)}${a.use_for?.length ? ` · used for ${esc(a.use_for.join(", "))}` : ""}<br><span class="dim small">${esc(can(a))}</span>`;
+  const accountLine = (a) => `<strong>${esc(a.alias)}</strong> · ${esc(a.email)}${a.use_for?.length ? ` · used for ${esc(a.use_for.join(", "))}` : ""}`;
+  const chips = (a) => `<div class="chips">${can(a).split(", ").map((c) => `<span class="chip">${esc(c)}</span>`).join("")}</div>`;
+  /** The account's colour on the week page: its place among the accounts that have a calendar. */
+  const colourOf = (user, a) => {
+    const i = user.accounts.filter((x) => calendarMode(x) !== "off").indexOf(a);
+    return i < 0 ? "" : ` style="--c:${COLOURS[i % COLOURS.length]}"`;
+  };
+  const accountRow = (user, a, extra = "") => `<div class="acct"><span class="avatar"${colourOf(user, a)}>${esc(a.alias.slice(0, 1))}</span><div class="who">${accountLine(a)}${chips(a)}</div>${extra}</div>`;
 
   function accountsPage(user, { back, error } = {}) {
     const csrf = esc(csrfFor(user));
     const full = user.accounts.length >= MAX_ACCOUNTS;
     const hours = { start: "09:00", end: "18:00", ...user.settings?.working_hours };
-    const nextStep = `<div class="card"><h2>Next: add ${esc(BRAND.short)} to Claude</h2>
-<p>Your accounts are ready. Nothing happens until an assistant is connected, so finish with these steps:</p>
-<ol><li>In Claude, open <strong>Settings</strong>, then <strong>Connectors</strong>, and choose <strong>Add custom connector</strong>.</li>
-<li>Give it the name <strong>${esc(BRAND.short)}</strong> and paste this address:<br><code>${esc(mcpUrl.href)}</code></li>
+    const has = user.accounts.length > 0;
+    const hasCalendar = user.accounts.some((a) => calendarMode(a) !== "off");
+    const hidden = `<input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="back" value="${esc(back || "")}">`;
+    const path = back ? "" : `<div class="path">
+<div${has ? ' class="done"' : ""}><i>${has ? icon("check", 14) : "1"}</i><span>Add your accounts<small>${has ? `${user.accounts.length} connected` : "Start below"}</small></span></div>
+${hasCalendar ? `<a href="/calendar"><i>2</i><span>Open your week<small>All calendars as one</small></span></a>` : `<div><i>2</i><span>Open your week<small>Needs an account with a calendar</small></span></div>`}
+${has ? `<a href="#claude"><i>3</i><span>Add it to Claude<small>Optional</small></span></a>` : `<div><i>3</i><span>Add it to Claude<small>Optional</small></span></div>`}</div>`;
+    const claude = `<div class="card" id="claude"><div class="cardhead"><span class="badge brass">${icon("spark")}</span><h2>Add it to Claude</h2></div>
+${has ? `<ol class="steps"><li>In Claude, open <strong>Settings</strong>, then <strong>Connectors</strong>, and choose <strong>Add custom connector</strong>.</li>
+<li>Name it <strong>${esc(BRAND.short)}</strong> and paste this address:<span class="copy">${esc(mcpUrl.href)}</span></li>
 <li>Choose <strong>Connect</strong>. Claude opens this site once so you can approve the link.</li>
 <li>Start a new chat and ask: <em>What does my week look like across all my accounts?</em></li></ol>
-<p class="dim small">Custom connectors need a paid Claude plan. Other assistants that support MCP connectors can use the same address.</p></div>`;
+<p class="dim small" style="margin-top:.8rem">Custom connectors need a paid Claude plan. Other assistants that support MCP connectors can use the same address.</p>` : `<p class="dim">Once you have added an account, the steps to add ${esc(BRAND.short)} to Claude appear here.</p>`}</div>`;
     return page("Your accounts", `
-<h1>Your accounts</h1><p class="dim">Signed in as ${esc(user.email)}.</p>
-${!back && user.accounts.some((a) => calendarMode(a) !== "off") ? `<div class="card row"><div><h2>Your week, all calendars as one</h2><p class="dim" style="margin:0">See every connected calendar together, with double bookings marked.</p></div><a class="btn" href="/calendar">Open your week</a></div>` : ""}
-${error ? `<div class="card"><p class="err" role="alert">${esc(error)}</p></div>` : ""}
-${!back && user.accounts.length ? nextStep : ""}
-${back ? `<div class="card"><p>When your accounts are as you want them, go back and finish connecting your assistant.</p><a class="btn" href="${esc(back)}">Back to connecting</a></div>` : ""}
-<div class="card"><h2>Google accounts (${user.accounts.length} of ${MAX_ACCOUNTS})</h2>
-${user.accounts.map((a) => `<div class="acct row"><div>${accountLine(a)}</div><form class="inline" method="post" action="/accounts/remove"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="alias" value="${esc(a.alias)}"><input type="hidden" name="back" value="${esc(back || "")}"><button class="plain" type="submit">Remove</button></form></div>`).join("") || `<p class="dim">None yet. Add the first one below.</p>`}
+<div class="head"><span class="eyebrow">Accounts and settings</span><h1>Your accounts</h1><p class="dim">Signed in as ${esc(user.email)}.</p></div>
+${error ? `<div class="card warn"><p class="err" role="alert">${icon("alert", 18)} ${esc(error)}</p></div>` : ""}
+${back ? `<div class="card tinted row"><p style="margin:0">When your accounts are as you want them, go back and finish connecting your assistant.</p><a class="btn" href="${esc(back)}">Back to connecting</a></div>` : ""}
+${path}
+<div class="cols"><div class="stack">
+<div class="card"><div class="cardhead"><span class="badge">${icon("calendar")}</span><h2>Google accounts</h2><span class="count">${user.accounts.length} of ${MAX_ACCOUNTS}</span></div>
+${user.accounts.map((a) => accountRow(user, a, `<form class="inline" method="post" action="/accounts/remove">${hidden}<input type="hidden" name="alias" value="${esc(a.alias)}"><button class="plain small" type="submit">Remove</button></form>`)).join("") || `<div class="empty"><p>No accounts yet. Add your first one below.</p></div>`}
 </div>
-<div class="card"><h2>${full ? "Change an account" : "Add a Google account"}</h2>
+<div class="card"><div class="cardhead"><span class="badge">${icon("plug")}</span><h2>${full ? "Change an account" : "Add a Google account"}</h2></div>
 <p class="dim small">Google will ask you to confirm exactly the access you choose here: tick every box it shows. To change what an account may do, add it again with the same short name.${full ? " You have the most accounts allowed, so a new short name will be refused." : ""}</p>
-<form method="post" action="/accounts/add"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="back" value="${esc(back || "")}">
-<label for="alias">Short name</label><input id="alias" name="alias" type="text" required pattern="[a-z0-9\\-]+" maxlength="30" placeholder="work" autocomplete="off">
-<label for="use_for">Used for (optional, separated by commas)</label><input id="use_for" name="use_for" type="text" maxlength="200" placeholder="clients, invoices" autocomplete="off">
-<label for="mail">Mail</label><select id="mail" name="mail"><option value="send">Draft and send</option><option value="draft">Draft only</option><option value="off">No mail</option></select>
-<label class="tick"><input type="checkbox" name="read_mail" value="1"> Also let my assistant search and read this account's mail</label>
-<label for="calendar">Calendar</label><select id="calendar" name="calendar"><option value="book">See and book</option><option value="read">See only</option><option value="off">No calendar</option></select>
-<button type="submit">Continue with Google</button></form></div>
-<div class="card"><h2>Your time</h2><form method="post" action="/settings"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="back" value="${esc(back || "")}">
+<form method="post" action="/accounts/add">${hidden}<div class="fields">
+<div><label for="alias">Short name</label><input id="alias" name="alias" type="text" required pattern="[a-z0-9\\-]+" maxlength="30" placeholder="work" autocomplete="off"></div>
+<div><label for="use_for">Used for <span class="hint">(optional, commas between)</span></label><input id="use_for" name="use_for" type="text" maxlength="200" placeholder="clients, invoices" autocomplete="off"></div>
+<div><label for="calendar">Calendar</label><select id="calendar" name="calendar"><option value="book">See and book</option><option value="read">See only</option><option value="off">No calendar</option></select></div>
+<div><label for="mail">Mail</label><select id="mail" name="mail"><option value="send">Draft and send</option><option value="draft">Draft only</option><option value="off">No mail</option></select></div>
+<div class="full"><label class="tick"><input type="checkbox" name="read_mail" value="1"> Also let my assistant search and read this account's mail</label></div></div>
+<button type="submit">Continue with Google ${icon("arrow", 18)}</button></form></div>
+</div><div class="stack">
+${!back && hasCalendar ? `<div class="card tinted"><h2>Your week is ready</h2><p class="dim">Every connected calendar together, with double bookings marked.</p><a class="btn block" href="/calendar">Open your week ${icon("arrow", 18)}</a></div>` : ""}
+${back ? "" : claude}
+<div class="card"><div class="cardhead"><span class="badge">${icon("clock")}</span><h2>Your time</h2></div><form method="post" action="/settings">${hidden}
 <label for="zone">Time zone</label><input id="zone" name="zone" type="text" required value="${esc(user.zone || "UTC")}" placeholder="Europe/Dublin" autocomplete="off">
-<label for="start">Working day starts</label><input id="start" name="start" type="text" required pattern="[0-2]?[0-9]:[0-5][0-9]" value="${esc(hours.start)}">
-<label for="end">Working day ends</label><input id="end" name="end" type="text" required pattern="[0-2]?[0-9]:[0-5][0-9]" value="${esc(hours.end)}">
+<div class="fields"><div><label for="start">Working day starts</label><input id="start" name="start" type="text" required pattern="[0-2]?[0-9]:[0-5][0-9]" value="${esc(hours.start)}"></div>
+<div><label for="end">Working day ends</label><input id="end" name="end" type="text" required pattern="[0-2]?[0-9]:[0-5][0-9]" value="${esc(hours.end)}"></div></div>
 <label class="tick"><input type="checkbox" name="weekends" value="1"${user.settings?.weekends ? " checked" : ""}> Offer free time at weekends</label>
-<button type="submit">Save</button></form></div>
-${user.accounts.length ? "" : `<div class="card"><h2>Then connect your assistant</h2><p class="dim">Once you have added an account, this page shows how to add ${esc(BRAND.short)} to Claude.</p></div>`}
-<div class="card"><h2>Sign out and delete</h2>
-<form class="inline" method="post" action="/signout"><input type="hidden" name="csrf" value="${csrf}"><button class="plain" type="submit">Sign out here</button></form>
-<form class="inline" method="post" action="/signout-everywhere"><input type="hidden" name="csrf" value="${csrf}"><button class="plain" type="submit">Disconnect every assistant</button></form>
-<form method="post" action="/delete"><input type="hidden" name="csrf" value="${csrf}"><label class="tick"><input type="checkbox" name="sure" value="1" required> Delete my record: every account, sign-in and setting. This cannot be undone.</label><button class="danger" type="submit">Delete everything</button></form></div>`);
+<button class="plain" type="submit">Save</button></form></div>
+<div class="card quiet"><h2>Sign out and delete</h2>
+<div class="actions"><form class="inline" method="post" action="/signout"><input type="hidden" name="csrf" value="${csrf}"><button class="plain small" type="submit">Sign out here</button></form>
+<form class="inline" method="post" action="/signout-everywhere"><input type="hidden" name="csrf" value="${csrf}"><button class="plain small" type="submit">Disconnect every assistant</button></form></div>
+<hr><form method="post" action="/delete"><input type="hidden" name="csrf" value="${csrf}"><label class="tick" style="margin-top:0"><input type="checkbox" name="sure" value="1" required> Delete my record: every account, sign-in and setting. This cannot be undone.</label><button class="danger small" style="margin-top:.8rem" type="submit">Delete everything</button></form></div>
+</div></div>`, { kind: "wide", active: "accounts" });
   }
 
   function connectPage(user, request, client) {
     const self = `/connect?request=${encodeURIComponent(request)}`;
     const manage = `/accounts?back=${encodeURIComponent(self)}`;
     return page("Connect your assistant", `
-<h1>Let ${esc(client?.client_name || "this app")} use ${BRAND.short}?</h1><p class="dim">Signed in as ${esc(user.email)}.</p>
-<div class="card"><h2>It will be able to use</h2>
-${user.accounts.map((a) => `<div class="acct">${accountLine(a)}</div>`).join("") || `<p>No Google accounts yet. Add at least one first.</p>`}
-<p><a href="${esc(manage)}">${user.accounts.length ? "Add or change accounts" : "Add a Google account"}</a></p></div>
-${user.accounts.length ? `<div class="card"><p class="dim small">After you allow it you are sent back to ${esc(new URL(open("request", request).r).host)}. If you did not start this, close the page.</p>
-<form method="post" action="/connect/approve"><input type="hidden" name="csrf" value="${esc(csrfFor(user))}"><input type="hidden" name="request" value="${esc(request)}"><button type="submit">Allow</button></form></div>` : ""}`);
+<div class="card" style="padding:2rem 1.8rem"><div style="text-align:center"><span class="badge brass" style="margin:0 auto 1rem">${icon("plug")}</span>
+<h1 style="font-size:1.7rem">Let ${esc(client?.client_name || "this app")} use ${BRAND.short}?</h1><p class="dim" style="margin-top:.5rem">Signed in as ${esc(user.email)}.</p></div>
+<hr><h2 style="font-size:1.05rem;font-family:var(--sans);font-weight:600;letter-spacing:0">It will be able to use</h2>
+${user.accounts.map((a) => accountRow(user, a)).join("") || `<p>No Google accounts yet. Add at least one first.</p>`}
+<p class="small" style="margin-top:.8rem"><a href="${esc(manage)}">${user.accounts.length ? "Add or change accounts" : "Add a Google account"}</a></p>
+${user.accounts.length ? `<hr><form method="post" action="/connect/approve"><input type="hidden" name="csrf" value="${esc(csrfFor(user))}"><input type="hidden" name="request" value="${esc(request)}"><button class="block" style="margin-top:0" type="submit">Allow</button></form>
+<p class="dim small" style="margin-top:.8rem;text-align:center">After you allow it you are sent back to ${esc(new URL(open("request", request).r).host)}. If you did not start this, close the page.</p>` : ""}</div>`, { kind: "center" });
   }
 
   /* ---------- the app ---------- */
@@ -410,7 +427,7 @@ ${user.accounts.length ? `<div class="card"><p class="dim small">After you allow
     await users.delete(user.id);
     await Promise.all(user.accounts.map((a) => revoke(a.refresh_token)));
     setCookie(res, "s", "", 0);
-    html(res, page("Deleted", `<div class="card"><h1>Your record is deleted</h1><p>Every account, sign-in and setting has been erased, and our access at Google has been withdrawn. Assistants you had connected can no longer use the service.</p></div>`));
+    html(res, page("Deleted", `<div class="card" style="text-align:center;padding:2.2rem 1.8rem"><span class="badge" style="margin:0 auto 1rem">${icon("check")}</span><h1 style="font-size:1.7rem;margin-bottom:.6rem">Your record is deleted</h1><p>Every account, sign-in and setting has been erased, and our access at Google has been withdrawn. Assistants you had connected can no longer use the service.</p></div>`, { kind: "center" }));
   });
 
   app.get("/connect", async (req, res) => {
