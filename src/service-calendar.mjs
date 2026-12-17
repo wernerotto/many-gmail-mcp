@@ -21,24 +21,24 @@ export function weekOf(date, zone, now = Date.now()) {
 
 const STYLE = `
 main.wide{max-width:72rem}
-.nav{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}.nav a.btn{margin-top:0}.nav a.plain{background:transparent;color:var(--ink);border-color:var(--dim)}
+.nav{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}.nav a.btn{margin-top:0}
 .legend{display:flex;flex-wrap:wrap;gap:.3rem 1rem;align-items:center}.dot{display:inline-block;width:.7rem;height:.7rem;border-radius:3px;margin-right:.35rem;background:var(--c)}
-.flag{padding:.15rem .6rem;border-radius:99px;font-weight:600;font-size:.9rem}.flag.bad{background:var(--bad);color:var(--card)}.flag.ok{border:1px solid var(--line);color:var(--dim)}
-.week{display:grid;grid-template-columns:3rem repeat(7,minmax(0,1fr));background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
-.week h2{margin:0;padding:.5rem .4rem;font-size:.85rem;font-weight:600;color:var(--dim);border-bottom:1px solid var(--line)}.week h2.now{color:var(--accent)}
+.flag{padding:.3rem .8rem;border-radius:99px;font-weight:600;font-size:.88rem}.flag.bad{background:#fbe9e4;color:var(--bad)}.flag.ok{background:var(--tint);color:var(--accent-2)}
+.week{display:grid;grid-template-columns:3.2rem repeat(7,minmax(0,1fr));background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:var(--shadow)}
+.week h2{margin:0;padding:.6rem .5rem;font-family:var(--sans);letter-spacing:0;font-size:.85rem;font-weight:600;color:var(--dim);border-bottom:1px solid var(--line)}.week h2.now{color:var(--accent-2);box-shadow:inset 0 -2px 0 var(--accent-2)}
 .day{border-left:1px solid var(--line);min-width:0}.allday{min-height:1.9rem;padding:.2rem;border-bottom:1px solid var(--line)}
 .lane{position:relative;height:calc(var(--hours)*3rem);background:repeating-linear-gradient(to bottom,transparent 0,transparent calc(3rem - 1px),var(--line) calc(3rem - 1px),var(--line) 3rem)}
 .off{position:absolute;left:0;right:0;top:var(--t);height:var(--h);background:var(--bg);opacity:.6}
-.ev{display:block;font-size:.75rem;line-height:1.25;padding:.15rem .3rem;border-radius:5px;overflow:hidden;color:var(--ink);background:color-mix(in srgb,var(--c) 22%,var(--card));border-left:3px solid var(--c);text-decoration:none}
+.ev{display:block;font-size:.75rem;line-height:1.25;padding:.15rem .3rem;border-radius:5px;overflow:hidden;color:var(--ink);background:color-mix(in srgb,var(--c) 16%,#fff);border-left:3px solid var(--c);text-decoration:none}
 .lane .ev{position:absolute;top:var(--t);height:var(--h);left:calc(var(--l) + 2px);width:calc(var(--w) - 4px);min-height:1.1rem}
 .ev.free{background:transparent;border:1px dashed var(--c)}.ev.clash{outline:2px solid var(--bad);outline-offset:-1px;z-index:1}
 .ev b{font-weight:600}.ev span{color:var(--dim)}.allday .ev{margin-bottom:.15rem}
 .times{font-size:.72rem;color:var(--dim)}.times .allday{border-bottom:1px solid var(--line)}.times .lane{background:none}.times i{position:absolute;right:.3rem;top:var(--t);font-style:normal;transform:translateY(-.1rem)}
 .empty{display:none}
 @media (max-width:760px){.week{display:block}.times,.off{display:none}.day{border-left:0;border-top:1px solid var(--line)}.day:first-of-type{border-top:0}.week h2{border-bottom:0;padding-bottom:0}
-.allday{border-bottom:0;min-height:0;padding:.2rem .4rem}.lane{height:auto;background:none;padding:0 .4rem .5rem}.lane .ev{position:static;width:auto;height:auto;margin-top:.25rem;font-size:.9rem}.allday .ev{font-size:.9rem}.empty{display:block;color:var(--dim);font-size:.9rem;padding:0 .4rem .5rem}}`;
+.allday{border-bottom:0;min-height:0;padding:.2rem .4rem}.week h2.now{box-shadow:none}.nav a.btn{padding:.5rem .8rem}.lane{height:auto;background:none;padding:0 .4rem .5rem}.lane .ev{position:static;width:auto;height:auto;margin-top:.25rem;font-size:.9rem}.allday .ev{font-size:.9rem}.empty{display:block;color:var(--dim);font-size:.9rem;padding:0 .4rem .5rem}}`;
 
-const COLOURS = ["#1f7a8c", "#c2772d", "#7a5cc2", "#3d8b4f", "#b8456b"];
+const COLOURS = ["#1d5a49", "#b07a2a", "#3f6fa8", "#8a4f8f", "#5d6b2f"]; // green and brass first, as on lutenant.com
 
 /** Side-by-side columns for events that overlap within one day. */
 function lanes(events) {
@@ -128,7 +128,7 @@ export function calendarPage(data, week, { email } = {}) {
   const range = `${long.format(week.from + 12 * HOUR)} to ${long.format(week.to - 12 * HOUR)}`;
   return page("Your week", `
 <style>${STYLE}</style>
-<h1>Your week</h1><p class="dim">${esc(range)} · times in ${esc(zone)}${email ? ` · signed in as ${esc(email)}` : ""}</p>
+<span class="eyebrow">All calendars as one</span><h1>Your week</h1><p class="dim">${esc(range)} · times in ${esc(zone)}${email ? ` · signed in as ${esc(email)}` : ""}</p>
 <div class="row"><div class="nav"><a class="btn plain" href="/calendar?week=${week.prev}">← Earlier</a><a class="btn plain" href="/calendar">This week</a><a class="btn plain" href="/calendar?week=${week.next}">Later →</a></div>
 <span class="flag ${count ? "bad" : "ok"}" role="status">${count ? `${count} double booking${count === 1 ? "" : "s"} this week` : "No double bookings this week"}</span></div>
 ${data.unread.length ? `<div class="card"><p class="err" role="alert">Not shown, because the calendar could not be read: ${esc(data.unread.map((u) => u.alias).join(", "))}. A time that looks free here may not be. Add the account again on <a href="/accounts">your accounts</a>.</p></div>` : ""}

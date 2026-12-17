@@ -7,3 +7,4 @@ examples/
 server.json
 Dockerfile
 .dockerignore
+service-assets/

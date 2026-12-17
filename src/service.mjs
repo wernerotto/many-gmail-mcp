@@ -5,6 +5,7 @@
 // gets a token tied to that person. Every request then runs with that person's record and
 // nobody else's. Records are stored encrypted; clients, codes and tokens are signed values.
 import { createHash, randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { InvalidGrantError, InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { getOAuthProtectedResourceMetadataUrl, mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
@@ -242,13 +243,19 @@ ${user.accounts.length ? `<div class="card"><p class="dim small">After you allow
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
   app.use((_req, res, next) => {
-    res.set({ "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src https://lutenant.com; form-action 'self' https: http://localhost:* http://127.0.0.1:*" });
+    res.set({ "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' https://lutenant.com; form-action 'self' https: http://localhost:* http://127.0.0.1:*" });
     next();
   });
   const html = (res, body, status = 200) => res.status(status).set("Cache-Control", "no-store").type("html").send(body);
   const form = express.urlencoded({ extended: false, limit: "8kb" });
 
   app.get("/health", (_req, res) => res.type("text").send("ok"));
+  // The Lutenant fonts and mark, so the pages look like lutenant.com without asking another site.
+  const assets = fileURLToPath(new URL("../service-assets/", import.meta.url));
+  const asset = (file, type) => (_req, res) => res.set("Cache-Control", "public, max-age=2592000").type(type).sendFile(file, { root: assets }, (error) => error && !res.headersSent && res.status(404).end());
+  app.get("/fonts/inter.woff2", asset("fonts/inter.woff2", "font/woff2"));
+  app.get("/fonts/newsreader.woff2", asset("fonts/newsreader.woff2", "font/woff2"));
+  app.get("/logo.svg", asset("logo.svg", "image/svg+xml"));
   app.get("/", (_req, res) => res.type("html").send(home(origin)));
   app.get("/privacy", (_req, res) => res.type("html").send(privacy(origin)));
   app.get("/terms", (_req, res) => res.type("html").send(terms(origin)));
