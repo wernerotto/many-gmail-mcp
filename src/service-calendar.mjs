@@ -93,8 +93,9 @@ export function calendarPage(data, week, { email, now = Date.now() } = {}) {
   const work = { start: hoursOf(data.working_hours?.start, 9), end: hoursOf(data.working_hours?.end, 18) };
 
   // Each day's timed events, cut to the day; and the hours the grid must cover.
-  let first = Math.floor(work.start);
-  let last = Math.ceil(work.end);
+  // The grid always shows at least 08:00 to 21:00, wider for longer working hours or early and late events.
+  let first = Math.min(8, Math.floor(work.start));
+  let last = Math.max(21, Math.ceil(work.end));
   const days = Array.from({ length: 7 }, (_, i) => {
     const start = week.days[i];
     const end = week.days[i + 1];
