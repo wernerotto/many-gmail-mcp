@@ -522,6 +522,7 @@ ${book ? `<hr><label for="busy_name">Your name on busy blocks in shared calendar
   });
 
   /* ---------- busy blocks: a private "Busy" entry in the other calendars ---------- */
+  const busyRunning = new Set(); // people whose blocks are being updated right now
   app.post("/busy", form, async (req, res) => {
     const user = await poster(req, res);
     if (!user) return;
@@ -533,11 +534,16 @@ ${book ? `<hr><label for="busy_name">Your name on busy blocks in shared calendar
       return res.redirect(303, "/accounts#busy");
     }
     if (act === "auto-on" && !autoReady) return res.redirect(303, "/accounts#busy");
+    // One update at a time for a person: two at once would each add the same blocks.
+    if (act !== "preview" && busyRunning.has(user.id)) {
+      return html(res, accountsPage(user, { error: "An update of your busy blocks is already running. Give it a minute, then look again." }), 409);
+    }
     const withCalendar = user.accounts.filter((x) => calendarMode(x) !== "off");
     const targets = busyTargets(user.accounts);
     if (!targets.length || (withCalendar.length < 2 && targets.length < 2)) {
       return html(res, accountsPage(user, { error: "Busy blocks need two accounts with a calendar, and at least one set to \"See and book\"." }), 400);
     }
+    if (act !== "preview") busyRunning.add(user.id);
     try {
       const lines = await withTenant(tenantFor(user), async () => {
         const config = loadConfig();
@@ -557,6 +563,8 @@ ${book ? `<hr><label for="busy_name">Your name on busy blocks in shared calendar
     } catch (error) {
       if (!(error instanceof HubError)) console.error(error.message);
       html(res, accountsPage(user, { error: error instanceof HubError ? error.message : "Busy blocks could not be updated. Some may have been changed: use Preview to see what is left to do." }), error instanceof HubError ? 400 : 502);
+    } finally {
+      if (act !== "preview") busyRunning.delete(user.id);
     }
   });
 
@@ -594,6 +602,11 @@ ${book ? `<hr><label for="busy_name">Your name on busy blocks in shared calendar
         tally.skipped += 1;
         continue;
       }
+      if (busyRunning.has(id)) {
+        tally.skipped += 1;
+        continue;
+      }
+      busyRunning.add(id);
       let failure = null;
       try {
         await withTenant(tenantFor(user), async () => {
@@ -603,6 +616,8 @@ ${book ? `<hr><label for="busy_name">Your name on busy blocks in shared calendar
       } catch (error) {
         console.error(`automatic busy blocks: ${error instanceof HubError ? "a calendar could not be read or changed" : error.message}`);
         failure = { at: Date.now(), text: error instanceof HubError ? error.message : "Something went wrong at Google. It will be tried again." };
+      } finally {
+        busyRunning.delete(id);
       }
       // Save onto the newest record, so a change made meanwhile is not lost.
       const latest = await users.get(id);
