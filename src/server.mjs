@@ -3,18 +3,28 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { calendarData, clashes, createEvent, freeSlots, overlapping, parseWhen, range, readAll } from "./calendar.mjs";
-import { CLI, HubError, calendarMode, describeAccounts, loadConfig, mailMode, readsMail, resolveAccount, resolveSender } from "./config.mjs";
+import { HubError, calendarMode, connectHint, describeAccounts, loadConfig, mailMode, readsMail, resolveAccount, resolveSender, settingsPlace } from "./config.mjs";
+import { tenant } from "./tenant.mjs";
+import { zoneOf } from "./zone.mjs";
 import { readToken } from "./google.mjs";
 import { createDraft, readMail, searchMail, sendEmail } from "./mail.mjs";
 
 
 /* ---------- wording ---------- */
 
-const dayFmt = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
-const timeFmt = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
-const day = (ms) => dayFmt.format(ms);
-const time = (ms) => timeFmt.format(ms);
-const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const formats = new Map(); // one pair of formatters per time zone
+function fmt(kind) {
+  const zone = zoneOf();
+  if (!formats.has(zone)) {
+    formats.set(zone, {
+      day: new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "short", day: "numeric", month: "short", year: "numeric" }),
+      time: new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hour12: false }),
+    });
+  }
+  return formats.get(zone)[kind];
+}
+const day = (ms) => fmt("day").format(ms);
+const time = (ms) => fmt("time").format(ms);
 
 function span(e) {
   if (e.allDay) return "all day";
@@ -53,9 +63,10 @@ const tool = (run) => async (args) => {
 /** A server with every tool registered. Throws if the config is broken. */
 export function createServer() {
 const routing = describeAccounts(loadConfig());
+const zone = zoneOf();
 const server = new McpServer({
-  name: "many-gmail",
-  title: "Many Gmail by Lutenant",
+  name: tenant()?.brand?.name || "many-gmail",
+  title: tenant()?.brand?.title || "Many Gmail by Lutenant",
   version: "0.2.0",
   websiteUrl: "https://lutenant.com",
   icons: [{ src: "https://lutenant.com/assets/icon-512.png", mimeType: "image/png", sizes: ["512x512"] }],
@@ -96,7 +107,7 @@ server.registerTool("list_accounts", {
     ...(a.send_as || []).map((s) => `also sends as ${s.email}${s.use_for?.length ? ` for ${s.use_for.join(", ")}` : ""}`),
   ].join(", ");
   return `${a.alias}: ${a.email || "(address not set)"}${a.use_for?.length ? `, used for ${a.use_for.join(", ")}` : ""} - ${can} - ${state}`;
-}).join("\n") || `No accounts yet. Run: ${CLI} connect <alias>`));
+}).join("\n") || `No accounts yet. ${connectHint()}`));
 
 server.registerTool("calendar_view", {
   title: "Merged calendar",
@@ -219,7 +230,7 @@ server.registerTool("search_mail", {
   annotations: readOnly,
 }, tool(async ({ query, accounts, max_per_account }, config) => {
   const from = accounts?.length ? chosen(config, accounts) : config.accounts.filter(readsMail);
-  if (!from.length) throw new HubError("No account allows reading mail. To allow it, set \"read_mail\": true for an account in config.json and connect it again.");
+  if (!from.length) throw new HubError(`No account allows reading mail. To allow it, switch on reading mail for an account ${settingsPlace()} and connect it again.`);
   const results = await Promise.allSettled(from.map((a) => searchMail(a, query, max_per_account)));
   const found = results.flatMap((r) => (r.status === "fulfilled" ? r.value : [])).sort((a, b) => b.date - a.date);
   const failed = results.flatMap((r, i) => (r.status === "rejected" ? [`- ${from[i].alias}: ${r.reason?.message || r.reason}`] : []));

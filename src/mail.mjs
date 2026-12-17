@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { CLI, HubError, mailMode, readsMail } from "./config.mjs";
+import { HubError, connectHint, mailMode, readsMail, settingsPlace } from "./config.mjs";
 import { google, signIn } from "./google.mjs";
 
 const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -140,7 +140,7 @@ export async function sendEmail(sender, mail) {
 
 function needsReading(account) {
   if (!readsMail(account)) {
-    throw new HubError(`Reading mail is off for "${account.alias}". To allow it, set "read_mail": true for the account in config.json, then run: ${CLI} connect ${account.alias}`);
+    throw new HubError(`Reading mail is off for "${account.alias}". To allow it, switch on reading mail for the account ${settingsPlace()}. ${connectHint(account.alias)}`);
   }
 }
 

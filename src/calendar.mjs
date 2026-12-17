@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { CLI, HubError, calendarMode } from "./config.mjs";
+import { HubError, calendarMode, connectHint, settingsPlace } from "./config.mjs";
+import { at, dateOf, wall, weekday } from "./zone.mjs";
 import { google } from "./google.mjs";
 
 const API = "https://www.googleapis.com/calendar/v3";
@@ -11,17 +12,19 @@ const FIELDS = "nextPageToken,items(id,iCalUID,summary,location,htmlLink,status,
 /* ---------- time ---------- */
 
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/;
 
 /** "2026-12-17" is that day in local time; anything else is read as a date and time. */
 export function parseWhen(text, { endOfDay = false } = {}) {
   const day = DATE_ONLY.exec(String(text).trim());
-  const date = day
-    ? new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]) + (endOfDay ? 1 : 0))
-    : new Date(text);
-  if (Number.isNaN(date.getTime())) {
+  const time = DATE_TIME.exec(String(text).trim()); // no zone given: the person's own clock
+  const ms = day ? at(Number(day[1]), Number(day[2]), Number(day[3]) + (endOfDay ? 1 : 0))
+    : time ? at(Number(time[1]), Number(time[2]), Number(time[3]), Number(time[4]), Number(time[5]))
+    : new Date(text).getTime();
+  if (Number.isNaN(ms)) {
     throw new HubError(`"${text}" is not a date. Use 2026-12-17 or 2026-12-17T14:30.`);
   }
-  return date.getTime();
+  return ms;
 }
 
 /** Start and end in milliseconds. Defaults: from now, for `days` days. */
@@ -143,11 +146,12 @@ export function freeSlots(events, { from, to, minutes = 30, dayStart, dayEnd, we
   const closes = clock(dayEnd, "18:00");
   const busy = events.filter((e) => e.busy);
   const slots = [];
-  const first = new Date(from);
-  for (let d = new Date(first.getFullYear(), first.getMonth(), first.getDate()); d.getTime() < to; d.setDate(d.getDate() + 1)) {
-    if (!weekends && (d.getDay() === 0 || d.getDay() === 6)) continue;
-    const open = Math.max(from, new Date(d.getFullYear(), d.getMonth(), d.getDate(), opens.h, opens.m).getTime());
-    const close = Math.min(to, new Date(d.getFullYear(), d.getMonth(), d.getDate(), closes.h, closes.m).getTime());
+  const first = wall(from);
+  for (let i = 0; at(first.y, first.m, first.d + i) < to; i++) {
+    const dow = weekday(first.y, first.m, first.d + i);
+    if (!weekends && (dow === 0 || dow === 6)) continue;
+    const open = Math.max(from, at(first.y, first.m, first.d + i, opens.h, opens.m));
+    const close = Math.min(to, at(first.y, first.m, first.d + i, closes.h, closes.m));
     let cursor = open;
     for (const e of busy) {
       if (e.end <= cursor || e.start >= close) continue;
@@ -206,7 +210,7 @@ async function accountEvents(account, from, to, ignore) {
  */
 export async function readAll(accounts, from, to, ignore = []) {
   accounts = accounts.filter((a) => calendarMode(a) !== "off");
-  if (!accounts.length) throw new HubError(`No account with a calendar to read. Run: ${CLI} connect <alias>`);
+  if (!accounts.length) throw new HubError(`No account with a calendar to read. ${connectHint()}`);
   const results = await Promise.allSettled(accounts.map((a) => accountEvents(a, from, to, ignore)));
   const events = [];
   const unread = [];
@@ -221,7 +225,7 @@ export async function readAll(accounts, from, to, ignore = []) {
 
 function mustBook(account) {
   if (calendarMode(account) !== "book") {
-    throw new HubError(`"${account.alias}" is read-only. To allow changes, set "calendar": "book" for the account in config.json, then run: ${CLI} connect ${account.alias}`);
+    throw new HubError(`"${account.alias}" is read-only. To allow changes, set its calendar to "book" ${settingsPlace()}. ${connectHint(account.alias)}`);
   }
 }
 
@@ -266,10 +270,7 @@ export function planCopies(alias, events, existing) {
   return { add: [...wanted.entries()].map(([key, event]) => ({ key, event })), remove, kept };
 }
 
-function localDate(ms) {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
+const localDate = (ms) => dateOf(ms);
 
 function existingCopies(account, from, to) {
   const url = new URL(`${API}/calendars/primary/events`);

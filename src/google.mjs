@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CLI, HOME, HubError, bundle, calendarMode, mailMode, readsMail } from "./config.mjs";
+import { HOME, HubError, bundle, calendarMode, connectHint, mailMode, readsMail, settingsPlace } from "./config.mjs";
+import { tenant } from "./tenant.mjs";
 
 export const TOKEN_URL = "https://oauth2.googleapis.com/token";
 
@@ -20,6 +21,7 @@ export function scopesFor(account) {
 }
 
 export function loadClient() {
+  if (tenant()) return tenant().client;
   if (bundle()) return bundle().client;
   const path = join(HOME, "oauth-client.json");
   if (!existsSync(path)) {
@@ -36,12 +38,14 @@ export function loadClient() {
 const tokenPath = (alias) => join(HOME, "tokens", `${alias}.json`);
 
 export function readToken(alias) {
+  if (tenant()) return tenant().tokens?.[alias] || null;
   if (bundle()) return bundle().tokens?.[alias] || null;
   const path = tokenPath(alias);
   return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null;
 }
 
 const localOnly = () => {
+  if (tenant()) throw new HubError(`Accounts are connected ${settingsPlace()}.`);
   if (bundle()) throw new HubError("Accounts are connected on your computer, not on the hosted server. Connect there, then deploy the bundle again.");
 };
 
@@ -56,23 +60,24 @@ export function removeToken(alias) {
   rmSync(tokenPath(alias), { force: true });
 }
 
-const reconnect = (account) => `Run: ${CLI} connect ${account.alias}`;
+const reconnect = (account) => connectHint(account.alias);
 
 /** The saved sign-in for an account, checked against the address config.json expects. */
 export function signIn(account) {
   const token = readToken(account.alias);
   if (!token) throw new HubError(`"${account.alias}" is not connected. ${reconnect(account)}`);
   if (!account.email || token.email.toLowerCase() !== account.email.toLowerCase()) {
-    throw new HubError(`"${account.alias}" is signed in as ${token.email} but config.json says ${account.email || "no address"}. ${reconnect(account)}`);
+    throw new HubError(`"${account.alias}" is signed in as ${token.email} but its settings say ${account.email || "no address"}. ${reconnect(account)}`);
   }
   return token;
 }
 
-const live = new Map(); // alias -> { value, expires }
+const live = new Map(); // person and alias -> { value, expires }
+const liveKey = (account) => `${tenant()?.id || ""}|${account.alias}`;
 
 async function accessToken(account) {
   const token = signIn(account);
-  const cached = live.get(account.alias);
+  const cached = live.get(liveKey(account));
   if (cached && cached.expires > Date.now() + 60_000) return cached.value;
 
   const client = loadClient();
@@ -92,7 +97,8 @@ async function accessToken(account) {
     }
     throw new HubError(`Could not refresh the sign-in for "${account.alias}": ${body.error_description || body.error || res.status}`);
   }
-  live.set(account.alias, { value: body.access_token, expires: Date.now() + body.expires_in * 1000 });
+  if (live.size > 5000) for (const [key, entry] of live) if (entry.expires < Date.now()) live.delete(key);
+  live.set(liveKey(account), { value: body.access_token, expires: Date.now() + body.expires_in * 1000 });
   return body.access_token;
 }
 

@@ -1,12 +1,18 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { tenant } from "./tenant.mjs";
 
 /** Where the config, the OAuth client and the saved sign-ins live. Never inside the package. */
 export const HOME = process.env.MANY_GMAIL_HOME || join(homedir(), ".many-gmail");
 export const CONFIG_PATH = join(HOME, "config.json");
 export const MAX_ACCOUNTS = 5;
 export const CLI = "many-gmail";
+
+/** What to tell someone who must connect or reconnect an account. */
+export const connectHint = (alias) => (tenant() ? `Open ${tenant().manageUrl} to connect or change accounts.` : `Run: ${CLI} connect ${alias || "<alias>"}`);
+/** Where an account's options are changed. */
+export const settingsPlace = () => (tenant() ? `at ${tenant().manageUrl}` : "in config.json");
 
 /**
  * Hosted mode: everything the server needs (config, OAuth client, sign-ins) arrives in one
@@ -29,6 +35,7 @@ const CLOCK = /^([01]?\d|2[0-4]):[0-5]\d$/;
 export class HubError extends Error {}
 
 export function loadConfig(path = CONFIG_PATH) {
+  if (tenant()) return checkConfig(tenant().config);
   if (bundle()) return checkConfig(bundle().config);
   if (!existsSync(path)) return checkConfig({ accounts: [] });
   let parsed;
@@ -42,6 +49,7 @@ export function loadConfig(path = CONFIG_PATH) {
 
 /** Writes only what the user set, not the filled-in defaults. */
 export function saveConfig(config, path = CONFIG_PATH) {
+  if (tenant()) throw new HubError(`Settings are changed ${settingsPlace()}.`);
   if (bundle()) throw new HubError("Settings cannot be changed on the hosted server. Change them on your computer and deploy the bundle again.");
   mkdirSync(HOME, { recursive: true });
   const { settings: _defaults, raw, ...rest } = config;
@@ -124,7 +132,7 @@ export function checkConfig(config) {
  * guessed address.
  */
 export function resolveSender(config, from) {
-  if (!config.accounts.length) throw new HubError(`No accounts yet. Run: ${CLI} connect <alias>`);
+  if (!config.accounts.length) throw new HubError(`No accounts yet. ${connectHint()}`);
   const want = String(from ?? "").trim().toLowerCase();
   const hit = want && config.accounts.flatMap(senders).find((s) => s.names.some((n) => n && n.toLowerCase() === want));
   if (!hit) throw new HubError(`No account matches "${from}". Use one of: ${describeAccounts(config)}.`);

@@ -1,0 +1,222 @@
+// The shared service, end to end on this computer, with a stand-in for Google.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createHash, randomBytes } from "node:crypto";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { parseWhen, freeSlots } from "../src/calendar.mjs";
+import { serviceApp } from "../src/service.mjs";
+import { memoryBackend } from "../src/store.mjs";
+import { withTenant } from "../src/tenant.mjs";
+
+const SECRET = "test-service-secret-test-service-secret-0123";
+const BASE = "http://localhost:8793";
+
+/* ---------- a stand-in for Google ---------- */
+const grants = new Map(); // code -> { sub, email, scope, refresh }
+const byAccess = new Map();
+const revoked = [];
+const realFetch = globalThis.fetch;
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+globalThis.fetch = async (input, init = {}) => {
+  const url = String(input?.url || input);
+  if (url.startsWith("https://oauth2.googleapis.com/token")) {
+    const body = new URLSearchParams(init.body);
+    if (body.get("grant_type") === "refresh_token") return json({ access_token: `at-${body.get("refresh_token")}`, expires_in: 3600 });
+    const g = grants.get(body.get("code"));
+    if (!g) return json({ error: "invalid_grant" }, 400);
+    byAccess.set(`at-${g.sub}`, g);
+    return json({ access_token: `at-${g.sub}`, refresh_token: g.refresh, scope: g.scope, expires_in: 3600 });
+  }
+  if (url.startsWith("https://openidconnect.googleapis.com/v1/userinfo")) {
+    const g = byAccess.get(String(init.headers.authorization).slice(7));
+    return g ? json({ sub: g.sub, email: g.email }) : json({}, 401);
+  }
+  if (url.startsWith("https://oauth2.googleapis.com/revoke")) { revoked.push(new URLSearchParams(init.body).get("token")); return json({}); }
+  if (url.includes("/calendars/primary?fields=timeZone")) return json({ timeZone: "America/New_York" });
+  if (url.includes("/users/me/calendarList")) return json({ items: [{ id: "main" }] });
+  if (url.includes("/calendars/main/events")) return json({ items: [{ id: "e1", summary: `Meeting of ${String(init.headers.authorization).slice(10)}`, start: { dateTime: "2026-12-17T15:00:00Z" }, end: { dateTime: "2026-12-17T16:00:00Z" } }] });
+  if (url.startsWith("https://")) throw new Error(`unexpected call to ${url}`);
+  return realFetch(input, init);
+};
+
+/* ---------- a browser with a cookie jar ---------- */
+function browser() {
+  const jar = new Map();
+  const go = async (path, { method = "GET", body } = {}) => {
+    const res = await realFetch(path.startsWith("http") ? path : BASE + path, {
+      method, redirect: "manual",
+      headers: { cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; "), ...(body ? { "content-type": "application/x-www-form-urlencoded" } : {}) },
+      body: body ? new URLSearchParams(body) : undefined,
+    });
+    for (const line of res.headers.getSetCookie()) { const [pair] = line.split(";"); const [k, v] = pair.split("="); if (v) jar.set(k, v); else jar.delete(k); }
+    return { status: res.status, to: res.headers.get("location") || "", text: await res.text() };
+  };
+  /** Follows a redirect to Google as that person, granting `scope` (default: all asked). */
+  const viaGoogle = async (step, who, scope) => {
+    const ask = new URL(step.to);
+    assert.equal(ask.origin, "https://accounts.google.com");
+    const code = randomBytes(8).toString("hex");
+    grants.set(code, { ...who, scope: scope ?? ask.searchParams.get("scope"), refresh: `refresh-${who.sub}-${code}` });
+    return { ask, back: await go(`/google/callback?code=${code}&state=${encodeURIComponent(ask.searchParams.get("state"))}`) };
+  };
+  const csrf = (html) => /name="csrf" value="([^"]+)"/.exec(html)?.[1];
+  return { jar, go, viaGoogle, csrf };
+}
+
+const anna = { sub: "sub-anna", email: "anna@example.com" };
+const work = { sub: "sub-anna-work", email: "anna@work.example" };
+const ben = { sub: "sub-ben", email: "ben@example.com" };
+
+test("zones: a person's clock, not the server's, decides what a time means", () => {
+  withTenant({ zone: "America/New_York" }, () => {
+    assert.equal(parseWhen("2026-12-17T09:00"), Date.UTC(2026, 11, 17, 14, 0));
+    assert.equal(parseWhen("2026-12-17"), Date.UTC(2026, 11, 17, 5, 0));
+    assert.equal(parseWhen("2026-07-01", { endOfDay: true }), Date.UTC(2026, 6, 2, 4, 0));
+    assert.equal(parseWhen("2026-12-17T09:00Z"), Date.UTC(2026, 11, 17, 9, 0));
+    const slots = freeSlots([], { from: Date.UTC(2026, 11, 17, 0), to: Date.UTC(2026, 11, 18, 0), dayStart: "09:00", dayEnd: "17:00" });
+    assert.deepEqual(slots.at(-1), { start: Date.UTC(2026, 11, 17, 14), end: Date.UTC(2026, 11, 17, 22) });
+  });
+  withTenant({ zone: "Asia/Kolkata" }, () => assert.equal(parseWhen("2026-12-17T09:00"), Date.UTC(2026, 11, 17, 3, 30)));
+});
+
+test("shared service: each person signs in, adds accounts and reaches only their own", async () => {
+  const backend = memoryBackend();
+  const server = serviceApp({ url: BASE, secret: SECRET, google: { id: "client-id", secret: "client-secret" }, backend }).listen(8793);
+  try {
+    assert.throws(() => serviceApp({ url: BASE, secret: "short", google: { id: "a", secret: "b" }, backend }), /at least 32/);
+    for (const path of ["/", "/privacy", "/terms", "/health"]) assert.equal((await realFetch(BASE + path)).status, 200, path);
+    assert.equal((await realFetch(`${BASE}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 401);
+
+    // Anna signs in: that alone asks Google only who she is.
+    const a = browser();
+    let step = await a.go("/accounts");
+    assert.match(step.to, /^\/signin\?next=/);
+    step = await a.go(step.to);
+    let g = await a.viaGoogle(step, anna);
+    assert.equal(g.ask.searchParams.get("scope"), "openid email");
+    assert.equal(g.back.to, "/accounts");
+    let pageHtml = (await a.go("/accounts")).text;
+    assert.match(pageHtml, /Signed in as anna@example\.com/);
+
+    // A form without its token changes nothing.
+    assert.equal((await a.go("/accounts/add", { method: "POST", body: { alias: "work" } })).status, 403);
+    assert.equal((await browser().go("/accounts/add", { method: "POST", body: { alias: "work", csrf: a.csrf(pageHtml) } })).status, 403);
+
+    // She adds an account: Google is asked for exactly what she chose.
+    step = await a.go("/accounts/add", { method: "POST", body: { csrf: a.csrf(pageHtml), alias: "work", use_for: "clients, invoices", mail: "draft", calendar: "book" } });
+    g = await a.viaGoogle(step, work);
+    const asked = g.ask.searchParams.get("scope").split(" ");
+    assert.ok(asked.some((s) => s.endsWith("/gmail.compose")) && asked.some((s) => s.endsWith("/calendar.events")) && !asked.some((s) => s.endsWith("/gmail.readonly")));
+    assert.equal(g.ask.searchParams.get("access_type"), "offline");
+    assert.equal(g.back.to, "/accounts");
+    pageHtml = (await a.go("/accounts")).text;
+    assert.match(pageHtml, /<strong>work<\/strong> · anna@work\.example · used for clients, invoices/);
+    assert.match(pageHtml, /value="America\/New_York"/, "the time zone comes from her calendar");
+
+    // Nothing readable is stored.
+    const stored = [...backend.rows.entries()].flat().join(" ");
+    assert.ok(!/refresh-|anna|example|sub-/.test(stored), "the stored record is encrypted and its id says nothing");
+
+    // Google granting less than asked adds nothing, and the partial grant is withdrawn.
+    step = await a.go("/accounts/add", { method: "POST", body: { csrf: a.csrf(pageHtml), alias: "home", mail: "send", read_mail: "1", calendar: "read" } });
+    g = await a.viaGoogle(step, anna, "openid https://www.googleapis.com/auth/calendar.readonly");
+    assert.equal(g.back.status, 400);
+    assert.match(g.back.text, /did not grant everything/);
+    assert.ok(revoked.some((t) => t.startsWith("refresh-sub-anna-")));
+    assert.ok(!/<strong>home<\/strong>/.test((await a.go("/accounts")).text));
+
+    // A sign-in started in another browser cannot be finished in this one.
+    const other = browser();
+    step = await other.go("/signin?next=/accounts");
+    const stolen = new URL(step.to).searchParams.get("state");
+    grants.set("c0de", { ...ben, scope: "openid email", refresh: "x" });
+    assert.equal((await a.go(`/google/callback?code=c0de&state=${encodeURIComponent(stolen)}`)).status, 400);
+    assert.equal((await a.go("/signin?next=//evil.example")).status, 302);
+
+    // An assistant connects as Anna.
+    const meta = await (await realFetch(`${BASE}/.well-known/oauth-authorization-server`)).json();
+    const redirect = "http://localhost:9999/callback";
+    const client = await (await realFetch(meta.registration_endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: "Check <b>app</b>", redirect_uris: [redirect], token_endpoint_auth_method: "none" }) })).json();
+    const connect = async (who) => {
+      const verifier = randomBytes(32).toString("base64url");
+      const ask = new URL(meta.authorization_endpoint);
+      ask.search = new URLSearchParams({ response_type: "code", client_id: client.client_id, redirect_uri: redirect, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", state: "st8" });
+      const first = await who.go(ask.href);
+      assert.match(first.to, /^\/connect\?request=/);
+      return { verifier, first };
+    };
+    const token = (body) => realFetch(meta.token_endpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: client.client_id, ...body }) });
+    const finish = async (who, { verifier, first }) => {
+      const consent = await who.go(first.to);
+      assert.ok(consent.text.includes("&#60;b&#62;") && !consent.text.includes("<b>app"), "the app's name is escaped");
+      const request = /name="request" value="([^"]+)"/.exec(consent.text)?.[1];
+      const done = await who.go("/connect/approve", { method: "POST", body: { csrf: who.csrf(consent.text), request } });
+      const back = new URL(done.to);
+      assert.equal(back.searchParams.get("state"), "st8");
+      const tokens = await (await token({ grant_type: "authorization_code", code: back.searchParams.get("code"), code_verifier: verifier, redirect_uri: redirect })).json();
+      assert.ok(tokens.access_token && tokens.refresh_token);
+      assert.equal((await token({ grant_type: "authorization_code", code: back.searchParams.get("code"), code_verifier: verifier, redirect_uri: redirect })).status, 400, "a code works once");
+      return tokens;
+    };
+    const mcpFor = async (access) => {
+      const mcp = new Client({ name: "check", version: "0" });
+      await mcp.connect(new StreamableHTTPClientTransport(new URL(`${BASE}/mcp`), { requestInit: { headers: { authorization: `Bearer ${access}` } } }));
+      return mcp;
+    };
+    const annaTokens = await finish(a, await connect(a));
+    let mcp = await mcpFor(annaTokens.access_token);
+    assert.equal(mcp.getServerVersion().title, "One Calendar by Lutenant");
+    assert.equal((await mcp.listTools()).tools.length, 11);
+    let list = (await mcp.callTool({ name: "list_accounts", arguments: {} })).content[0].text;
+    assert.match(list, /^work: anna@work\.example, used for clients, invoices - draft mail only, no mail reading, see calendar and book - connected$/);
+    const view = (await mcp.callTool({ name: "calendar_view", arguments: { start: "2026-12-17", end: "2026-12-17" } })).content[0].text;
+    assert.match(view, /times in America\/New_York/);
+    assert.match(view, /10:00-11:00 {2}Meeting of refresh-sub-anna-work/, "15:00 UTC is 10:00 in her zone, read with her own sign-in");
+    const refused = (await mcp.callTool({ name: "search_mail", arguments: { query: "" } })).content[0].text;
+    assert.match(refused, /switch on reading mail for an account at http:\/\/localhost:8793\/accounts/);
+    await mcp.close();
+
+    // Ben is someone else: no accounts means nothing to allow, and later he sees only his own.
+    const b = browser();
+    const pending = await connect(b);
+    step = await b.go(pending.first.to); // not signed in yet
+    g = await b.viaGoogle(await b.go(step.to), ben);
+    let consent = await b.go(g.back.to);
+    assert.match(consent.text, /No Google accounts yet/);
+    assert.ok(!consent.text.includes('action="/connect/approve"'));
+    const manage = /href="(\/accounts\?back=[^"]+)"/.exec(consent.text)[1].replace(/&#38;/g, "&");
+    pageHtml = (await b.go(manage)).text;
+    step = await b.go("/accounts/add", { method: "POST", body: { csrf: b.csrf(pageHtml), back: /name="back" value="([^"]*)"/.exec(pageHtml)[1].replace(/&#38;/g, "&"), alias: "me", mail: "off", calendar: "read" } });
+    g = await b.viaGoogle(step, ben);
+    assert.match(g.back.to, /^\/accounts\?back=/);
+    const benTokens = await finish(b, pending);
+    mcp = await mcpFor(benTokens.access_token);
+    list = (await mcp.callTool({ name: "list_accounts", arguments: {} })).content[0].text;
+    assert.match(list, /^me: ben@example\.com - no sending, no mail reading, see calendar - connected$/);
+    assert.ok(!list.includes("anna"));
+    await mcp.close();
+
+    // Anna disconnects every assistant: her tokens stop, Ben's carry on.
+    pageHtml = (await a.go("/accounts")).text;
+    await a.go("/signout-everywhere", { method: "POST", body: { csrf: a.csrf(pageHtml) } });
+    const call = (access) => realFetch(`${BASE}/mcp`, { method: "POST", headers: { authorization: `Bearer ${access}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }) });
+    assert.equal((await call(annaTokens.access_token)).status, 401);
+    assert.equal((await token({ grant_type: "refresh_token", refresh_token: annaTokens.refresh_token })).status, 400);
+    assert.equal((await call(benTokens.access_token)).status, 200);
+    assert.match((await a.go("/accounts")).text, /Signed in as anna/, "her own browser stays signed in");
+
+    // Removing an account withdraws it at Google; deleting erases the record.
+    pageHtml = (await a.go("/accounts")).text;
+    await a.go("/accounts/remove", { method: "POST", body: { csrf: a.csrf(pageHtml), alias: "work" } });
+    assert.ok(revoked.some((t) => t.startsWith("refresh-sub-anna-work-")));
+    const before = backend.rows.size;
+    pageHtml = (await b.go("/accounts")).text;
+    const gone = await b.go("/delete", { method: "POST", body: { csrf: b.csrf(pageHtml), sure: "1" } });
+    assert.match(gone.text, /Your record is deleted/);
+    assert.equal(backend.rows.size, before - 1);
+    assert.ok(revoked.some((t) => t.startsWith("refresh-sub-ben-")));
+    assert.equal((await call(benTokens.access_token)).status, 401);
+    assert.match((await b.go("/accounts")).to, /^\/signin/);
+  } finally { server.close(); }
+});

@@ -137,6 +137,9 @@ if (command === "serve") {
 } else if (command === "serve-http") {
   const { startHosted } = await import("./hosted.mjs");
   startHosted();
+} else if (command === "serve-service") {
+  const { startService } = await import("./service.mjs");
+  startService();
 } else {
   try {
     const config = loadConfig();
