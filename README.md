@@ -116,7 +116,8 @@ Edit `~/.many-gmail/config.json`. A fuller example is in `config.example.json`.
 | `read_mail` | `true` allows searching and reading this inbox, and replying in a thread | `false` |
 | `send_as` | Extra addresses set up under Gmail's "Send mail as": `email`, optional `name` and `use_for` | none |
 | `calendar` | `read`, `book` (also create events and busy copies) or `off` | `read` |
-| `calendars` | Calendar ids to read, e.g. `["primary"]` | the account's own calendars |
+| `calendars` | Calendar ids to read, e.g. `["primary", "family123@group.calendar.google.com"]`. Add a shared calendar here, such as a family calendar someone else books. An entry may also be `{ "id": ..., "name": "Family" }` so its events are labelled. List the ids with `many-gmail calendars <alias>` | the account's own calendars |
+| `busy_calendars` | Shared calendars that also receive busy copies, so the people who share them see when you are taken. Needs `"calendar": "book"` | none |
 
 | Setting | Meaning | Default |
 | --- | --- | --- |
@@ -125,6 +126,7 @@ Edit `~/.many-gmail/config.json`. A fuller example is in `config.example.json`.
 | `default_days` | Days shown when no end date is given | 7 |
 | `slot_minutes` | Shortest free gap worth offering | 30 |
 | `busy_copy_days` | How far ahead busy copies are kept | 60 |
+| `busy_name` | Your name on busy copies in shared calendars: "Sam busy" instead of "Busy" | none |
 | `ignore_markers` | Private event properties that mark copies made by another sync tool, so they are not counted as meetings | none |
 
 After changing `mail`, `read_mail`, `send_as` or `calendar` for an account, connect it again so
@@ -158,6 +160,11 @@ Or build a one-click bundle for the Claude desktop app: `npx @anthropic-ai/mcpb 
 The assistant will not double-book you, but other people can still book a time that is only
 busy on another account. Busy copies close that gap: every meeting gets a private entry called
 "Busy" on each of your other accounts set to `"calendar": "book"`.
+
+A calendar you share with other people, such as a family calendar, works both ways. List it
+under `calendars` and its events count as your time. List it under `busy_calendars` too and
+every meeting that is not already in it gets a busy copy there, so the others see when you are
+taken. Those copies show the time and, if you set `busy_name`, your name; never the title.
 
 ```
 many-gmail busy-copies --dry-run    show what would change

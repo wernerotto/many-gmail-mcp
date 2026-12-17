@@ -11,7 +11,7 @@ import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middlew
 import { getOAuthProtectedResourceMetadataUrl, mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import express from "express";
-import { calendarData, readAll, syncBusyCopies } from "./calendar.mjs";
+import { busyTargets, calendarChoice, calendarData, listCalendars, readAll, removeCopiesFrom, syncBusyCopies } from "./calendar.mjs";
 import { HubError, MAX_ACCOUNTS, calendarMode, checkConfig, loadConfig, mailMode, readsMail } from "./config.mjs";
 import { TOKEN_URL, scopesFor } from "./google.mjs";
 import { signer } from "./hosted.mjs";
@@ -185,7 +185,8 @@ export function serviceApp({ url, secret, google, backend }) {
   /* ---------- pages ---------- */
 
   const accountLine = (a) => `<strong>${esc(a.alias)}</strong> · ${esc(a.email)}${a.use_for?.length ? ` · used for ${esc(a.use_for.join(", "))}` : ""}`;
-  const chips = (a) => `<div class="chips">${can(a).split(", ").map((c) => `<span class="chip">${esc(c)}</span>`).join("")}</div>`;
+  const extras = (a) => (a.calendars || []).map(calendarChoice).filter((c) => !c.primary).map((c) => `+ ${c.name || c.id}`);
+  const chips = (a) => `<div class="chips">${[...can(a).split(", "), ...extras(a)].map((c) => `<span class="chip">${esc(c)}</span>`).join("")}</div>`;
   /** The account's colour on the week page: its place among the accounts that have a calendar. */
   const colourOf = (user, a) => {
     const i = user.accounts.filter((x) => calendarMode(x) !== "off").indexOf(a);
@@ -212,12 +213,14 @@ ${has ? `<ol class="steps"><li>In Claude, open <strong>Settings</strong>, then <
 <p class="dim small" style="margin-top:.8rem">Custom connectors need a paid Claude plan. Other assistants that support MCP connectors can use the same address.</p>` : `<p class="dim">Once you have added an account, the steps to add ${esc(BRAND.short)} to Claude appear here.</p>`}</div>`;
     const calendars = user.accounts.filter((a) => calendarMode(a) !== "off");
     const bookable = calendars.filter((a) => calendarMode(a) === "book");
-    const busyReady = calendars.length > 1 && bookable.length > 0;
+    const targets = busyTargets(user.accounts);
+    const busyReady = bookable.length > 0 && (calendars.length > 1 || targets.length > bookable.length);
     const busyCard = `<div class="card" id="busy"><div class="cardhead"><span class="badge">${icon("lock")}</span><h2>Busy blocks</h2></div>
 <p>When a meeting sits in one calendar, put a private entry called <strong>Busy</strong> at the same time in your others, so colleagues and booking tools see you as taken. Covers the next ${BUSY_DAYS} days.</p>
-${busyReady ? `<p class="dim small">Blocks are added to: <strong>${esc(bookable.map((a) => a.alias).join(", "))}</strong>${calendars.length > bookable.length ? ` (the others are set to "see only")` : ""}. Only entries this service made are ever changed or removed, and nothing runs in the background: update again after your week changes.</p>
+<p class="dim small">Share a calendar with your family or a team? Choose <strong>Calendars</strong> next to an account to show it in your week and to put busy blocks into it, so the people who share it see when you are taken.</p>
+${busyReady ? `<p class="dim small">Blocks are added to: <strong>${esc(targets.map((t) => t.label).join(", "))}</strong>${calendars.length > bookable.length ? ` (the others are set to "see only")` : ""}. Only entries this service made are ever changed or removed, and nothing runs in the background: update again after your week changes.</p>
 <form method="post" action="/busy">${hidden}<div class="actions"><button type="submit" name="do" value="sync">Update busy blocks now</button><button class="plain" type="submit" name="do" value="preview">Preview first</button><button class="plain" type="submit" name="do" value="remove">Remove all busy blocks</button></div></form>
-${user.busyAt ? `<p class="dim small" style="margin-top:.8rem">Last updated ${esc(new Intl.DateTimeFormat("en-GB", { timeZone: user.zone || "UTC", dateStyle: "medium", timeStyle: "short" }).format(user.busyAt))}.</p>` : ""}` : `<p class="dim small">${calendars.length > 1 ? `None of your accounts allows changes. Add one again with its calendar set to "See and book".` : "This needs at least two accounts with a calendar."}</p>`}</div>`;
+${user.busyAt ? `<p class="dim small" style="margin-top:.8rem">Last updated ${esc(new Intl.DateTimeFormat("en-GB", { timeZone: user.zone || "UTC", dateStyle: "medium", timeStyle: "short" }).format(user.busyAt))}.</p>` : ""}` : `<p class="dim small">${calendars.length > 1 ? `None of your accounts allows changes. Add one again with its calendar set to "See and book".` : "This needs two accounts with a calendar, or one account and a shared calendar chosen to receive busy blocks."}</p>`}</div>`;
     const share = user.share;
     const options = (list, chosen, label) => list.map((v) => `<option value="${v}"${v === chosen ? " selected" : ""}>${label(v)}</option>`).join("");
     const shareFields = `<div class="fields"><div class="full"><label for="share-name">Name to show <span class="hint">(optional)</span></label><input id="share-name" name="name" type="text" maxlength="60" value="${esc(share?.name || "")}" placeholder="Sam" autocomplete="off"></div>
@@ -237,7 +240,7 @@ ${back ? `<div class="card tinted row"><p style="margin:0">When your accounts ar
 ${path}
 <div class="cols"><div class="stack">
 <div class="card"><div class="cardhead"><span class="badge">${icon("calendar")}</span><h2>Google accounts</h2><span class="count">${user.accounts.length} of ${MAX_ACCOUNTS}</span></div>
-${user.accounts.map((a) => accountRow(user, a, `<form class="inline" method="post" action="/accounts/remove">${hidden}<input type="hidden" name="alias" value="${esc(a.alias)}"><button class="plain small" type="submit">Remove</button></form>`)).join("") || `<div class="empty"><p>No accounts yet. Add your first one below.</p></div>`}
+${user.accounts.map((a) => accountRow(user, a, `${calendarMode(a) !== "off" && !back ? `<a class="btn small plain" href="/accounts/calendars?alias=${encodeURIComponent(a.alias)}">Calendars</a>` : ""}<form class="inline" method="post" action="/accounts/remove">${hidden}<input type="hidden" name="alias" value="${esc(a.alias)}"><button class="plain small" type="submit">Remove</button></form>`)).join("") || `<div class="empty"><p>No accounts yet. Add your first one below.</p></div>`}
 </div>
 <div class="card"><div class="cardhead"><span class="badge">${icon("plug")}</span><h2>${full ? "Change an account" : "Add a Google account"}</h2></div>
 <p class="dim small">Google will ask you to confirm exactly the access you choose here: tick every box it shows. To change what an account may do, add it again with the same short name.${full ? " You have the most accounts allowed, so a new short name will be refused." : ""}</p>
@@ -337,6 +340,10 @@ ${user.accounts.length ? `<hr><form method="post" action="/connect/approve"><inp
         throw new HubError(`${who.email} is already added under another short name. Remove that one first, or reuse its short name.`);
       }
       const replaced = user.accounts.find((a) => a.alias === wanted.alias);
+      // Adding the same Google account again keeps its calendar choices.
+      const same = replaced && replaced.email.toLowerCase() === who.email.toLowerCase() && calendarMode(wanted) !== "off";
+      if (same && replaced.calendars) wanted.calendars = replaced.calendars;
+      if (same && replaced.busy_calendars?.length && calendarMode(wanted) === "book") wanted.busy_calendars = replaced.busy_calendars;
       const accounts = [...others, { ...wanted, refresh_token: token.refresh_token }];
       checkConfig({ accounts: accounts.map(({ refresh_token: _kept, ...a }) => a), settings: user.settings });
       if (!user.zoneSet && calendarMode(wanted) !== "off") {
@@ -430,13 +437,89 @@ ${user.accounts.length ? `<hr><form method="post" action="/connect/approve"><inp
     res.redirect(303, again(req));
   });
 
+  /* ---------- which calendars of an account count: its own, a family calendar, a team's ---------- */
+  function calendarsPage(user, account, list, { error } = {}) {
+    const chosen = Array.isArray(account.calendars) ? new Set(account.calendars.map((c) => calendarChoice(c).id)) : null;
+    const shows = (c) => c.primary || (chosen ? chosen.has(c.id) : c.own);
+    const busy = new Set((account.busy_calendars || []).map((c) => calendarChoice(c).id));
+    const book = calendarMode(account) === "book";
+    const kind = (c) => (c.primary ? "Your main calendar" : c.own ? "Yours" : c.writable ? "Shared with you, you can add to it" : "Shared with you, read only");
+    const rows = [...list].sort((x, y) => Number(y.primary) - Number(x.primary) || Number(y.own) - Number(x.own) || x.name.localeCompare(y.name)).map((c, i) => `<div class="acct" style="align-items:flex-start"><div class="who"><strong>${esc(c.name)}</strong><div class="dim small">${kind(c)}</div>
+<label class="tick" for="show-${i}" style="margin-top:.5rem"><input id="show-${i}" type="checkbox" name="show" value="${esc(c.id)}"${shows(c) ? " checked" : ""}${c.primary ? " disabled" : ""}> Show in my week and count as my time</label>
+${c.primary ? "" : book && c.writable ? `<label class="tick" for="busy-${i}" style="margin-top:.3rem"><input id="busy-${i}" type="checkbox" name="busy" value="${esc(c.id)}"${busy.has(c.id) ? " checked" : ""}> Put my busy blocks here, so the people who share it see when I am taken</label>` : ""}</div></div>`).join("");
+    return page(`Calendars of ${account.alias}`, `
+<div class="head"><span class="eyebrow">Accounts and settings</span><h1>Calendars of ${esc(account.alias)}</h1><p class="dim">${esc(account.email)}</p></div>
+${error ? `<div class="card warn"><p class="err" role="alert">${icon("alert", 18)} ${esc(error)}</p></div>` : ""}
+<div class="card"><div class="cardhead"><span class="badge">${icon("calendar")}</span><h2>Choose what counts</h2></div>
+<p class="dim small">A calendar you show appears in your week, counts when checking for double bookings and free time, and is copied as busy blocks to your other accounts. Use it for a family calendar that someone else also books.</p>
+<form method="post" action="/accounts/calendars"><input type="hidden" name="csrf" value="${esc(csrfFor(user))}"><input type="hidden" name="alias" value="${esc(account.alias)}">
+${rows}
+${book ? `<hr><label for="busy_name">Your name on busy blocks in shared calendars <span class="hint">(optional)</span></label><input id="busy_name" name="busy_name" type="text" maxlength="40" value="${esc(user.settings?.busy_name || "")}" placeholder="Sam" autocomplete="off">
+<p class="dim small" style="margin-top:.4rem">With a name, the blocks read "Sam busy". Without one they read "Busy". Everyone who shares the calendar sees them, with the time only: never the meeting's name or where it came from. After saving, choose "Update busy blocks now" on your accounts.</p>` : `<p class="dim small" style="margin-top:.8rem">To put busy blocks into a shared calendar, add this account again with its calendar set to "See and book".</p>`}
+<div class="actions" style="margin-top:1rem"><button type="submit">Save</button><a class="btn plain" href="/accounts">Cancel</a></div></form></div>
+<p class="dim small">A calendar you add in Google later does not count until you tick it here.</p>`, { kind: "center", active: "accounts" });
+  }
+
+  const listFor = (user, account) => withTenant(tenantFor(user), () => listCalendars(loadConfig().accounts.find((a) => a.alias === account.alias)));
+  const unlisted = (error) => notice("The calendars could not be listed", error instanceof HubError ? error.message : "Something went wrong asking Google. Try again in a moment.", "err");
+
+  app.get("/accounts/calendars", async (req, res) => {
+    const user = await me(req);
+    if (!user) return res.redirect(302, `/signin?next=${encodeURIComponent(local(req.originalUrl))}`);
+    const account = user.accounts.find((a) => a.alias === req.query.alias && calendarMode(a) !== "off");
+    if (!account) return res.redirect(302, "/accounts");
+    try {
+      html(res, calendarsPage(user, account, await listFor(user, account)));
+    } catch (error) {
+      console.error(error.message);
+      html(res, unlisted(error), 502);
+    }
+  });
+
+  app.post("/accounts/calendars", form, async (req, res) => {
+    const user = await poster(req, res);
+    if (!user) return;
+    const account = user.accounts.find((a) => a.alias === req.body.alias && calendarMode(a) !== "off");
+    if (!account) return res.redirect(303, "/accounts");
+    let list;
+    try {
+      list = await listFor(user, account); // names and rights come from Google, never from the form
+    } catch (error) {
+      console.error(error.message);
+      return html(res, unlisted(error), 502);
+    }
+    const ticked = (name) => new Set([req.body[name]].flat().filter((v) => typeof v === "string"));
+    const [show, busy] = [ticked("show"), ticked("busy")];
+    const keep = ({ id, name, primary }) => ({ id, name: name.slice(0, 80), ...(primary ? { primary: true } : {}) });
+    const calendars = list.filter((c) => c.primary || show.has(c.id)).map(keep);
+    const busyCalendars = calendarMode(account) === "book" ? list.filter((c) => !c.primary && c.writable && busy.has(c.id)).map(keep) : [];
+    // A shared calendar that stops receiving busy blocks is cleared of them first.
+    const dropped = (account.busy_calendars || []).map((c) => calendarChoice(c).id).filter((id) => !busyCalendars.some((c) => c.id === id));
+    try {
+      await withTenant(tenantFor(user), async () => {
+        const mine = loadConfig().accounts.find((a) => a.alias === account.alias);
+        for (const id of dropped) await removeCopiesFrom(mine, id);
+      });
+    } catch (error) {
+      console.error(error.message);
+      return html(res, calendarsPage(user, account, list, { error: "The busy blocks in a calendar you unticked could not be removed, so nothing was saved. Try again in a moment." }), 502);
+    }
+    const { busy_calendars: _old, ...rest } = account;
+    const next = { ...rest, calendars, ...(busyCalendars.length ? { busy_calendars: busyCalendars } : {}) };
+    const settings = { ...user.settings, ...(calendarMode(account) === "book" ? { busy_name: String(req.body.busy_name || "").trim().slice(0, 40) } : {}) };
+    await users.put(user.id, { ...user, settings, accounts: user.accounts.map((a) => (a === account ? next : a)) });
+    if (user.share) freeCache.delete(user.share.token);
+    res.redirect(303, "/accounts");
+  });
+
   /* ---------- busy blocks: a private "Busy" entry in the other calendars ---------- */
   app.post("/busy", form, async (req, res) => {
     const user = await poster(req, res);
     if (!user) return;
     const act = ["sync", "preview", "remove"].includes(req.body.do) ? req.body.do : "preview";
     const withCalendar = user.accounts.filter((x) => calendarMode(x) !== "off");
-    if (withCalendar.length < 2 || !withCalendar.some((x) => calendarMode(x) === "book")) {
+    const targets = busyTargets(user.accounts);
+    if (!targets.length || (withCalendar.length < 2 && targets.length < 2)) {
       return html(res, accountsPage(user, { error: "Busy blocks need two accounts with a calendar, and at least one set to \"See and book\"." }), 400);
     }
     try {

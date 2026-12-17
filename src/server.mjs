@@ -34,7 +34,7 @@ function span(e) {
 
 function line(e, { withDay = false } = {}) {
   const notes = [!e.busy && "free", e.tentative && "not yet accepted"].filter(Boolean);
-  return `${withDay ? `${day(e.start)} ` : ""}${span(e)}  ${e.title}  [${e.accounts.join(", ")}]${notes.length ? `  (${notes.join(", ")})` : ""}`;
+  return `${withDay ? `${day(e.start)} ` : ""}${span(e)}  ${e.title}  [${e.accounts.join(", ")}${e.calendars?.length ? `: ${e.calendars.join(", ")}` : ""}]${notes.length ? `  (${notes.join(", ")})` : ""}`;
 }
 
 function unreadWarning(unread) {

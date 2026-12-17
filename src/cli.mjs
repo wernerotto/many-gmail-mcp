@@ -4,12 +4,13 @@
 // many-gmail status              show which accounts are connected
 // many-gmail remove <alias>      forget an account's saved sign-in
 // many-gmail busy-copies         copy busy times between calendars (--dry-run, --remove)
+// many-gmail calendars <alias>   list an account's calendars and their ids
 // many-gmail serve-http          run the hosted server (see docs/hosting.md)
 // many-gmail bundle              print settings and sign-ins as one secret for the hosted server
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
-import { syncBusyCopies } from "./calendar.mjs";
+import { listCalendars, syncBusyCopies } from "./calendar.mjs";
 import { CLI, CONFIG_PATH, HOME, HubError, MAX_ACCOUNTS, checkConfig, loadConfig, resolveAccount, saveConfig } from "./config.mjs";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { TOKEN_URL, loadClient, readToken, removeToken, saveToken, scopesFor } from "./google.mjs";
@@ -164,8 +165,13 @@ if (command === "serve") {
     } else if (command === "busy-copies") {
       const lines = await syncBusyCopies(config, { dryRun: arg === "--dry-run", remove: arg === "--remove" });
       console.log(lines.join("\n"));
+    } else if (command === "calendars") {
+      // Ids to put under "calendars" (to read) or "busy_calendars" (to receive busy copies).
+      for (const c of await listCalendars(accountFor(config, arg))) {
+        console.log(`${c.id}\n    ${c.name}${c.primary ? ", main calendar" : ""}, ${c.own ? "yours" : c.writable ? "shared, you can add to it" : "shared, read only"}`);
+      }
     } else {
-      console.log(`Usage: ${CLI} [serve] | connect <alias> | status | remove <alias> | busy-copies [--dry-run | --remove] | bundle | serve-http`);
+      console.log(`Usage: ${CLI} [serve] | connect <alias> | status | remove <alias> | calendars <alias> | busy-copies [--dry-run | --remove] | bundle | serve-http`);
       process.exit(command === "help" || command === "--help" ? 0 : 1);
     }
     process.exit(0);

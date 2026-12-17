@@ -34,6 +34,21 @@ globalThis.fetch = async (input, init = {}) => {
   }
   if (url.startsWith("https://oauth2.googleapis.com/revoke")) { revoked.push(new URLSearchParams(init.body).get("token")); return json({}); }
   if (url.includes("/calendars/primary?fields=timeZone")) return json({ timeZone: "America/New_York" });
+  const dana = /sub-dana-(home|work)/.exec(String(init.headers?.authorization))?.[1];
+  if (dana && url.includes("/users/me/calendarList")) {
+    return json({ items: dana === "work" ? [{ id: "main", primary: true, accessRole: "owner", summary: "Work" }] : [{ id: "main", primary: true, accessRole: "owner", summary: "Dana" }, { id: "fam", accessRole: "writer", summary: "Family" }, { id: "hols", accessRole: "reader", summary: "Holidays" }] });
+  }
+  if (dana) {
+    const id = /\/calendars\/([^/]+)\/events/.exec(url)?.[1];
+    const key = `${dana}/${id}`;
+    const mine = (danaCopies[key] ||= []);
+    if (init.method === "DELETE") { const gone = decodeURIComponent(url.split("/events/")[1]); danaCopies[key] = mine.filter((c) => c.id !== gone); return new Response(null, { status: 204 }); }
+    if (init.method === "POST") { const made = { id: `copy-${key}-${mine.length}-${Date.now()}`, ...JSON.parse(init.body) }; mine.push(made); return json(made); }
+    if (url.includes("privateExtendedProperty")) return json({ items: mine });
+    const real = { "home/main": ["Gym", 12], "home/fam": ["School play", 15], "work/main": ["Board", 17], "home/hols": ["Bank holiday", 9] }[key];
+    const event = real && { id: `r-${key}`, summary: real[0], start: { dateTime: new Date(caraDay + real[1] * 3600000).toISOString() }, end: { dateTime: new Date(caraDay + (real[1] + 1) * 3600000).toISOString() } };
+    return json({ items: [...(event ? [event] : []), ...mine] }); // Google returns our own entries too
+  }
   if (url.includes("/users/me/calendarList")) return json({ items: [{ id: "main" }] });
   const cara = /sub-cara-(home|work)/.exec(String(init.headers?.authorization))?.[1];
   if (cara && url.includes("/calendars/primary/events")) {
@@ -50,6 +65,7 @@ globalThis.fetch = async (input, init = {}) => {
 
 // Cara's one meeting is on the next working day after today, 15:00-16:00 UTC (10:00-11:00 in New York).
 const copies = { home: [], work: [] };
+const danaCopies = {};
 let caraDay = Math.floor(Date.now() / 86400000) * 86400000 + 86400000;
 while ([0, 6].includes(new Date(caraDay).getUTCDay())) caraDay += 86400000;
 
@@ -294,7 +310,7 @@ test("busy blocks and the free-time link: private entries in the other calendar,
 
     // One account is not enough for busy blocks.
     await add("home", { sub: "sub-cara-home", email: "cara@home.example" });
-    assert.match((await go("/accounts")).text, /needs at least two accounts with a calendar/);
+    assert.match((await go("/accounts")).text, /needs two accounts with a calendar/);
     assert.equal((await post("/busy", { do: "sync" })).status, 400);
     await add("work", { sub: "sub-cara-work", email: "cara@work.example" });
 
@@ -358,4 +374,74 @@ test("busy blocks and the free-time link: private entries in the other calendar,
     assert.equal(backend.rows.size, before - 2, "her record and the link's pointer both go");
     assert.equal((await realFetch(B + third)).status, 404);
   } finally { server.close(); copies.home = []; copies.work = []; }
+});
+
+test("shared calendars: a family calendar shows in the week and receives busy blocks, by choice only", async () => {
+  const backend = memoryBackend();
+  const B = "http://localhost:8795";
+  const server = serviceApp({ url: B, secret: SECRET, google: { id: "client-id", secret: "client-secret" }, backend }).listen(8795);
+  const c = browser();
+  const go = (path, options) => c.go(path.startsWith("http") ? path : B + path, options);
+  const post = async (path, body) => go(path, { method: "POST", body: new URLSearchParams([["csrf", c.csrf((await go("/accounts")).text)], ...body]) });
+  const viaGoogle = async (step, who) => {
+    const ask = new URL(step.to);
+    const code = randomBytes(8).toString("hex");
+    grants.set(code, { ...who, scope: ask.searchParams.get("scope"), refresh: `refresh-${who.sub}-${code}` });
+    return go(`/google/callback?code=${code}&state=${encodeURIComponent(ask.searchParams.get("state"))}`);
+  };
+  const week = `/calendar?week=${new Date(caraDay).toISOString().slice(0, 10)}`;
+  const titles = (key) => (danaCopies[key] || []).map((x) => x.summary);
+  try {
+    await viaGoogle(await go((await go("/accounts")).to), { sub: "sub-dana", email: "dana@example.com" });
+    await viaGoogle(await post("/accounts/add", [["alias", "home"], ["mail", "off"], ["calendar", "book"]]), { sub: "sub-dana-home", email: "dana@home.example" });
+    await viaGoogle(await post("/accounts/add", [["alias", "work"], ["mail", "off"], ["calendar", "book"]]), { sub: "sub-dana-work", email: "dana@work.example" });
+
+    // A calendar that is only shared with her is left out until she chooses it.
+    let page = (await go(week)).text;
+    assert.match(page, /Gym/);
+    assert.match(page, /Board/);
+    assert.ok(!page.includes("School play"));
+    assert.equal((await go("/accounts/calendars?alias=nobody")).to, "/accounts");
+
+    // The chooser lists every calendar; only one she can add to may receive busy blocks.
+    page = (await go("/accounts/calendars?alias=home")).text;
+    assert.match(page, /Family/);
+    assert.match(page, /Holidays/);
+    assert.equal(page.match(/name="busy"/g).length, 1);
+    assert.equal((await go("/accounts/calendars", { method: "POST", body: { alias: "home", show: "fam" } })).status, 403);
+    await post("/accounts/calendars", [["alias", "home"], ["show", "fam"], ["busy", "fam"], ["busy", "hols"], ["busy", "made-up"], ["busy_name", "Dana"]]);
+    page = (await go("/accounts")).text;
+    assert.match(page, /\+ Family/);
+    assert.match(page, /home \(Family\)/);
+    assert.ok(!page.includes("home (Holidays)"), "a read-only calendar is never written to");
+
+    // The family's event is now in her week, named, and counts as her time.
+    page = (await go(week)).text;
+    assert.match(page, /School play/);
+    assert.match(page, /home, Family/);
+    assert.ok(!page.includes("Bank holiday"));
+
+    // Busy blocks: her other account learns of the family event, and the family learns of her meetings.
+    page = (await post("/busy", [["do", "sync"]])).text;
+    assert.match(page, /home: 1 added/);
+    assert.match(page, /work: 2 added/);
+    assert.match(page, /home \(Family\): 2 added, 0 removed, 0 already in place/);
+    assert.deepEqual(titles("home/fam"), ["Dana busy", "Dana busy"]);
+    assert.deepEqual(titles("work/main").length, 0);
+    assert.deepEqual(titles("work/primary"), ["Busy", "Busy"]);
+    assert.ok(!JSON.stringify(danaCopies["home/fam"]).match(/Gym|Board/), "the family sees times, not titles");
+    assert.equal((danaCopies["home/hols"] || []).length, 0);
+    page = (await post("/busy", [["do", "sync"]])).text;
+    assert.match(page, /home \(Family\): 0 added, 0 removed, 2 already in place/);
+    assert.ok(!(await go(week)).text.includes("Dana busy"), "her own blocks are not shown as meetings");
+
+    // Adding the account again keeps the choice; unticking takes her blocks out of the family calendar.
+    await viaGoogle(await post("/accounts/add", [["alias", "home"], ["mail", "off"], ["calendar", "book"]]), { sub: "sub-dana-home", email: "dana@home.example" });
+    assert.match((await go("/accounts")).text, /home \(Family\)/);
+    await post("/accounts/calendars", [["alias", "home"]]);
+    assert.equal(danaCopies["home/fam"].length, 0);
+    page = (await go("/accounts")).text;
+    assert.ok(!page.includes("Family"));
+    assert.ok(!(await go(week)).text.includes("School play"));
+  } finally { server.close(); for (const key of Object.keys(danaCopies)) delete danaCopies[key]; }
 });

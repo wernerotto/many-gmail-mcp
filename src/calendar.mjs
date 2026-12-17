@@ -46,7 +46,7 @@ const point = (p) => (p.dateTime ? new Date(p.dateTime).getTime() : parseWhen(p.
  * is already counted on another account (ours, or one carrying a marker listed in
  * settings.ignore_markers).
  */
-export function normalise(raw, alias, ignore = []) {
+export function normalise(raw, alias, ignore = [], calendar = null) {
   if (raw.status === "cancelled" || !raw.start || !raw.end) return null;
   if (raw.eventType === "workingLocation" || raw.eventType === "birthday") return null;
   const marks = raw.extendedProperties?.private || {};
@@ -65,8 +65,13 @@ export function normalise(raw, alias, ignore = []) {
     location: raw.location || "",
     link: raw.htmlLink || "",
     accounts: [alias],
+    places: calendar ? [placeOf(alias, calendar.id)] : [],
+    calendars: calendar?.name && !calendar.primary ? [calendar.name] : [],
   };
 }
+
+/** One calendar of one account, as events remember where they sit. */
+export const placeOf = (alias, calendarId) => `${alias}\n${calendarId}`;
 
 /** One entry per meeting, even when several of your accounts were invited to it. */
 export function merge(events) {
@@ -74,10 +79,12 @@ export function merge(events) {
   for (const event of events) {
     const known = byKey.get(event.key);
     if (!known) {
-      byKey.set(event.key, { ...event, accounts: [...event.accounts] });
+      byKey.set(event.key, { ...event, accounts: [...event.accounts], places: [...(event.places || [])], calendars: [...(event.calendars || [])] });
       continue;
     }
     for (const alias of event.accounts) if (!known.accounts.includes(alias)) known.accounts.push(alias);
+    for (const place of event.places || []) if (!known.places.includes(place)) known.places.push(place);
+    for (const name of event.calendars || []) if (!known.calendars.includes(name)) known.calendars.push(name);
     known.busy = known.busy || event.busy;
     known.tentative = known.tentative && event.tentative;
   }
@@ -122,6 +129,7 @@ export function calendarData({ events, unread, read }, { from, to, zone, setting
       tentative: e.tentative,
       clash: clashing.has(e.key),
       accounts: e.accounts,
+      calendars: e.calendars || [],
       location: e.location,
       link: e.link,
     })),
@@ -178,16 +186,35 @@ async function pages(account, url) {
   return items;
 }
 
-/** The account's own calendars, or the ids listed under "calendars" in config.json. */
-async function calendarIds(account) {
-  if (Array.isArray(account.calendars)) return account.calendars;
-  const list = await pages(account, `${API}/users/me/calendarList?minAccessRole=owner&fields=nextPageToken,items(id,hidden,deleted)`);
-  return list.filter((c) => !c.hidden && !c.deleted).map((c) => c.id);
+/**
+ * Every calendar the account can see: its own and those shared with it (a family calendar,
+ * a colleague's). `own` ones are read unless the account's settings choose otherwise;
+ * `writable` ones can receive busy blocks.
+ */
+export async function listCalendars(account) {
+  const list = await pages(account, `${API}/users/me/calendarList?fields=nextPageToken,items(id,summary,summaryOverride,primary,accessRole,hidden,deleted)`);
+  return list.filter((c) => !c.hidden && !c.deleted && c.id).map((c) => ({
+    id: c.id,
+    name: String(c.summaryOverride || c.summary || c.id),
+    primary: c.primary === true,
+    own: !c.accessRole || c.accessRole === "owner",
+    writable: !c.accessRole || ["owner", "writer"].includes(c.accessRole),
+  }));
+}
+
+/** An entry under "calendars" or "busy_calendars": an id, or { id, name, primary }. */
+export const calendarChoice = (c) => (typeof c === "string" ? { id: c, primary: c === "primary" } : c);
+
+/** The calendars to read: those chosen in the account's settings, or else the account's own. */
+async function chosenCalendars(account) {
+  if (Array.isArray(account.calendars)) return account.calendars.map(calendarChoice);
+  return (await listCalendars(account)).filter((c) => c.own);
 }
 
 async function accountEvents(account, from, to, ignore) {
   const events = [];
-  for (const id of await calendarIds(account)) {
+  for (const calendar of await chosenCalendars(account)) {
+    const id = calendar.id;
     const url = new URL(`${API}/calendars/${encodeURIComponent(id)}/events`);
     url.search = new URLSearchParams({
       timeMin: new Date(from).toISOString(),
@@ -197,7 +224,7 @@ async function accountEvents(account, from, to, ignore) {
       fields: FIELDS,
     });
     for (const raw of await pages(account, url)) {
-      const event = normalise(raw, account.alias, ignore);
+      const event = normalise(raw, account.alias, ignore, calendar);
       if (event) events.push(event);
     }
   }
@@ -253,9 +280,15 @@ export async function createEvent(account, { title, from, to, attendees = [], de
 
 export const copyKey = (event) => createHash("sha256").update(event.key).digest("hex");
 
-/** Which copies to add and which to delete on one account, given every real meeting. */
-export function planCopies(alias, events, existing) {
-  const wanted = new Map(events.filter((e) => e.busy && !e.accounts.includes(alias)).map((e) => [copyKey(e), e]));
+/**
+ * Which copies to add and which to delete, given every real meeting. On an account's main
+ * calendar: meetings from the other accounts. On a shared calendar (`place`), such as a family
+ * calendar: every meeting that is not already in that calendar, so the people who share it see
+ * all of your time that is taken.
+ */
+export function planCopies(alias, events, existing, place = null) {
+  const elsewhere = place ? (e) => !(e.places || []).includes(place) : (e) => !e.accounts.includes(alias);
+  const wanted = new Map(events.filter((e) => e.busy && elsewhere(e)).map((e) => [copyKey(e), e]));
   const remove = [];
   let kept = 0;
   for (const copy of existing) {
@@ -272,8 +305,8 @@ export function planCopies(alias, events, existing) {
 
 const localDate = (ms) => dateOf(ms);
 
-function existingCopies(account, from, to) {
-  const url = new URL(`${API}/calendars/primary/events`);
+function existingCopies(account, calendarId, from, to) {
+  const url = new URL(`${API}/calendars/${encodeURIComponent(calendarId)}/events`);
   url.search = new URLSearchParams({
     privateExtendedProperty: `${COPY_MARKER}=1`,
     singleEvents: "true",
@@ -284,7 +317,22 @@ function existingCopies(account, from, to) {
   return pages(account, url);
 }
 
-const removeCopy = (account, copy) => google(account, `${API}/calendars/primary/events/${encodeURIComponent(copy.id)}`, { method: "DELETE" });
+const removeCopy = (account, calendarId, copy) => google(account, `${API}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(copy.id)}`, { method: "DELETE" });
+
+/** Deletes this tool's copies from one calendar, e.g. a shared one that no longer receives them. Returns how many. */
+export async function removeCopiesFrom(account, calendarId) {
+  const copies = await existingCopies(account, calendarId);
+  for (const copy of copies) await removeCopy(account, calendarId, copy);
+  return copies.length;
+}
+
+/** Where busy copies go: each bookable account's main calendar, and the shared calendars it lists under "busy_calendars". */
+export function busyTargets(accounts) {
+  return accounts.filter((a) => calendarMode(a) === "book").flatMap((account) => [
+    { account, calendarId: "primary", label: account.alias, place: null },
+    ...(account.busy_calendars || []).map(calendarChoice).filter((c) => !c.primary && c.id !== "primary").map((c) => ({ account, calendarId: c.id, label: `${account.alias} (${c.name || c.id})`, place: placeOf(account.alias, c.id) })),
+  ]);
+}
 
 /**
  * Puts a private "Busy" entry on each bookable account for every meeting that sits on another
@@ -292,16 +340,16 @@ const removeCopy = (account, copy) => google(account, `${API}/calendars/primary/
  * Only entries carrying this tool's marker are ever changed or deleted. Returns report lines.
  */
 export async function syncBusyCopies(config, { dryRun = false, remove = false } = {}) {
-  const targets = config.accounts.filter((a) => calendarMode(a) === "book");
+  const targets = busyTargets(config.accounts);
   if (!targets.length) throw new HubError("No account allows changes. Set \"calendar\": \"book\" on the accounts that should receive busy copies, then connect them again.");
   const would = dryRun ? "would be " : "";
 
   if (remove) {
     const lines = [];
-    for (const account of targets) {
-      const copies = await existingCopies(account);
-      if (!dryRun) for (const copy of copies) await removeCopy(account, copy);
-      lines.push(`${account.alias}: ${copies.length} busy copies ${would}removed`);
+    for (const { account, calendarId, label } of targets) {
+      const copies = await existingCopies(account, calendarId);
+      if (!dryRun) for (const copy of copies) await removeCopy(account, calendarId, copy);
+      lines.push(`${label}: ${copies.length} busy copies ${would}removed`);
     }
     return lines;
   }
@@ -314,18 +362,20 @@ export async function syncBusyCopies(config, { dryRun = false, remove = false } 
   if (unread.length) {
     throw new HubError(`Nothing was changed: could not read ${unread.map((u) => `${u.alias} (${u.reason})`).join("; ")}`);
   }
-  const existing = await Promise.all(targets.map((a) => existingCopies(a, from, to)));
+  const existing = await Promise.all(targets.map((t) => existingCopies(t.account, t.calendarId, from, to)));
+  // In a shared calendar a bare "Busy" does not say whose time it is.
+  const named = config.settings.busy_name ? `${config.settings.busy_name} busy` : "Busy";
 
   const lines = [];
-  for (const [i, account] of targets.entries()) {
-    const plan = planCopies(account.alias, events, existing[i]);
+  for (const [i, { account, calendarId, label, place }] of targets.entries()) {
+    const plan = planCopies(account.alias, events, existing[i], place);
     if (!dryRun) {
-      for (const copy of plan.remove) await removeCopy(account, copy);
+      for (const copy of plan.remove) await removeCopy(account, calendarId, copy);
       for (const { key, event } of plan.add) {
-        await google(account, `${API}/calendars/primary/events?sendUpdates=none`, {
+        await google(account, `${API}/calendars/${encodeURIComponent(calendarId)}/events?sendUpdates=none`, {
           method: "POST",
           body: {
-            summary: "Busy",
+            summary: place ? named : "Busy",
             start: event.allDay ? { date: localDate(event.start) } : { dateTime: new Date(event.start).toISOString() },
             end: event.allDay ? { date: localDate(event.end) } : { dateTime: new Date(event.end).toISOString() },
             visibility: "private",
@@ -336,7 +386,7 @@ export async function syncBusyCopies(config, { dryRun = false, remove = false } 
         });
       }
     }
-    lines.push(`${account.alias}: ${plan.add.length} ${would}added, ${plan.remove.length} ${would}removed, ${plan.kept} already in place`);
+    lines.push(`${label}: ${plan.add.length} ${would}added, ${plan.remove.length} ${would}removed, ${plan.kept} already in place`);
   }
   return lines;
 }

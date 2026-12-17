@@ -86,6 +86,8 @@ export function checkConfig(config) {
     if (!MAIL_MODES.includes(mailMode(account))) throw new HubError(`${where}: "mail" must be one of ${MAIL_MODES.join(", ")}.`);
     if (!CALENDAR_MODES.includes(calendarMode(account))) throw new HubError(`${where}: "calendar" must be one of ${CALENDAR_MODES.join(", ")}.`);
     if (account.calendars !== undefined && !Array.isArray(account.calendars)) throw new HubError(`${where}: "calendars" must be a list of calendar ids.`);
+    if (account.busy_calendars !== undefined && !Array.isArray(account.busy_calendars)) throw new HubError(`${where}: "busy_calendars" must be a list of calendar ids.`);
+    if (account.busy_calendars?.length && calendarMode(account) !== "book") throw new HubError(`${where}: "busy_calendars" needs "calendar": "book".`);
     if (account.send_as !== undefined && (!Array.isArray(account.send_as) || account.send_as.some((s) => !s?.email))) {
       throw new HubError(`${where}: "send_as" must be a list of { "email": ... } entries.`);
     }
@@ -110,6 +112,7 @@ export function checkConfig(config) {
     slot_minutes: given.slot_minutes ?? 30,
     busy_copy_days: given.busy_copy_days ?? 60,
     ignore_markers: given.ignore_markers ?? [],
+    busy_name: String(given.busy_name ?? "").trim().slice(0, 40),
   };
   for (const edge of ["start", "end"]) {
     if (!CLOCK.test(settings.working_hours[edge])) throw new HubError(`settings.working_hours.${edge} must be a time such as 09:00.`);

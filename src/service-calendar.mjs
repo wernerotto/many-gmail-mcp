@@ -124,9 +124,10 @@ export function calendarPage(data, week, { email, now = Date.now() } = {}) {
   const many = data.accounts.length > 1;
   const box = (e, when, style) => {
     const cls = `ev${e.busy ? "" : " free"}${e.clash ? " clash" : ""}${when && e.end - e.start < 45 * 60000 ? " short" : ""}`;
-    const meta = [when, many || e.accounts.length > 1 ? e.accounts.join(", ") : "", e.clash ? "clash" : ""].filter(Boolean).join(" · ");
+    const from = [many || e.accounts.length > 1 ? e.accounts.join(", ") : "", ...(e.calendars || [])].filter(Boolean).join(", ");
+    const meta = [when, from, e.clash ? "clash" : ""].filter(Boolean).join(" · ");
     const label = `<b>${esc(e.title || "(no title)")}</b>${meta ? `<span>${esc(meta)}</span>` : ""}`;
-    const tip = esc(`${e.title || "(no title)"}${when ? `, ${when}` : ", all day"}, ${e.accounts.join(", ")}${e.clash ? ", clashes with another meeting" : ""}${e.busy ? "" : ", marked free"}`);
+    const tip = esc(`${e.title || "(no title)"}${when ? `, ${when}` : ", all day"}, ${[...e.accounts, ...(e.calendars || [])].join(", ")}${e.clash ? ", clashes with another meeting" : ""}${e.busy ? "" : ", marked free"}`);
     const css = `--c:${colour(e.accounts[0])};${style}`;
     return e.link ? `<a class="${cls}" style="${css}" title="${tip}" href="${esc(e.link)}" rel="noopener noreferrer">${label}</a>` : `<div class="${cls}" style="${css}" title="${tip}">${label}</div>`;
   };
@@ -164,7 +165,7 @@ export function calendarPage(data, week, { email, now = Date.now() } = {}) {
 ${pairs.map(([x, y]) => {
     const from = Math.max(x.start, y.start);
     const to = Math.min(x.end, y.end);
-    const one = (e) => `<div><span class="dot" style="--c:${colour(e.accounts[0])}"></span><span><strong>${esc(e.title || "(no title)")}</strong> <small>${esc(`${clock(e.start)}–${clock(e.end)} · ${e.accounts.join(", ")}`)}</small></span></div>`;
+    const one = (e) => `<div><span class="dot" style="--c:${colour(e.accounts[0])}"></span><span><strong>${esc(e.title || "(no title)")}</strong> <small>${esc(`${clock(e.start)}–${clock(e.end)} · ${[...e.accounts, ...(e.calendars || [])].join(", ")}`)}</small></span></div>`;
     return `<div class="pair"><div class="when">${esc(short.format(from))}<small>${clock(from)}–${clock(to)} overlap</small></div><div class="what">${one(x)}${one(y)}</div></div>`;
   }).join("")}</div>` : "";
 
