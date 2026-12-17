@@ -176,6 +176,11 @@ is a hosted mode: the same tools over HTTPS, behind an access key only you hold.
 optional and off unless you deploy it. See [docs/hosting.md](docs/hosting.md) for how it is
 protected and how to deploy it to Google Cloud Run.
 
+## For many people
+
+The same tools can run as a shared service where each person signs in and adds their own
+Google accounts: see [docs/service.md](docs/service.md).
+
 ## Limits
 
 - Google accounts only.
