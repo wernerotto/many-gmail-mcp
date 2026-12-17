@@ -2,3 +2,8 @@
 .github/
 test/
 *.mcpb
+.claude-plugin/
+examples/
+server.json
+Dockerfile
+.dockerignore

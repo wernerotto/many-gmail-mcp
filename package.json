@@ -1,6 +1,6 @@
 {
   "name": "many-gmail-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "One MCP server for up to five Google accounts: mail from the right address, every calendar as one, no double bookings.",
   "license": "MIT",
   "type": "module",
@@ -8,6 +8,7 @@
     "many-gmail": "src/cli.mjs"
   },
   "files": [
+    "assets",
     "src",
     "docs",
     "config.example.json"
@@ -35,5 +36,13 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/wernerotto/many-gmail-mcp.git"
+  },
+  "author": {
+    "name": "Lutenant",
+    "url": "https://lutenant.com"
+  },
+  "homepage": "https://github.com/wernerotto/many-gmail-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/wernerotto/many-gmail-mcp/issues"
   }
 }

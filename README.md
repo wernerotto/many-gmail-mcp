@@ -1,4 +1,6 @@
-# many-gmail-mcp
+# Many Gmail
+
+<img src="assets/icon.png" alt="" width="20" height="20"> Built and maintained by [Lutenant](https://lutenant.com). Open source, MIT.
 
 One [MCP](https://modelcontextprotocol.io) server for up to five Google accounts. Your AI
 assistant gets one set of tools that
@@ -127,7 +129,13 @@ else. Times are shown in your computer's time zone.
 
 ### 4. Add it to your assistant
 
-Claude Code:
+Claude Code, as a plugin:
+
+```
+/plugin install many-gmail --marketplace wernerotto/many-gmail-mcp
+```
+
+Claude Code, from the installed command:
 
 ```
 claude mcp add --scope user many-gmail -- many-gmail

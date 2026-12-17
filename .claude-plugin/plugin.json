@@ -1,0 +1,35 @@
+{
+  "name": "many-gmail",
+  "description": "Up to five Google accounts as one: mail from the right address, one merged calendar, no double bookings.",
+  "version": "0.2.0",
+  "author": {
+    "name": "Lutenant",
+    "url": "https://lutenant.com"
+  },
+  "homepage": "https://github.com/wernerotto/many-gmail-mcp",
+  "repository": "https://github.com/wernerotto/many-gmail-mcp",
+  "license": "MIT",
+  "keywords": [
+    "gmail",
+    "google-calendar",
+    "multi-account",
+    "mcp"
+  ],
+  "mcpServers": {
+    "many-gmail": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/src/cli.mjs"
+      ]
+    }
+  },
+  "network": {
+    "hosts": [
+      "accounts.google.com",
+      "gmail.googleapis.com",
+      "oauth2.googleapis.com",
+      "openidconnect.googleapis.com",
+      "www.googleapis.com"
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.lutenant/many-gmail",
+  "title": "Many Gmail by Lutenant",
+  "description": "Up to five Google accounts as one: mail from the right address, no double bookings.",
+  "version": "0.2.0",
+  "websiteUrl": "https://lutenant.com",
+  "icons": [
+    {
+      "src": "https://lutenant.com/assets/icon-512.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "512x512"
+      ]
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/wernerotto/many-gmail-mcp",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/wernerotto/many-gmail-mcp/releases/download/v0.2.0/many-gmail-mcp.mcpb",
+      "version": "0.2.0",
+      "fileSha256": "930c5005c6d735df67d3609b7cde516357202aef1f60404fedeb0899639d3975",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

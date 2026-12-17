@@ -1,0 +1,18 @@
+{
+  "name": "lutenant",
+  "description": "Open-source tools from Lutenant.",
+  "owner": {
+    "name": "Lutenant",
+    "url": "https://lutenant.com"
+  },
+  "metadata": {
+    "description": "Open-source tools from Lutenant."
+  },
+  "plugins": [
+    {
+      "name": "many-gmail",
+      "source": "./",
+      "description": "Up to five Google accounts as one: mail from the right address, one merged calendar, no double bookings."
+    }
+  ]
+}

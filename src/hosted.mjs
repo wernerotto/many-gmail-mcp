@@ -56,6 +56,7 @@ function page(title, body) {
 <style>body{font:16px/1.5 system-ui,sans-serif;max-width:26rem;margin:12vh auto;padding:0 1.25rem;color:#1a1a1a}
 input,button{font:inherit;width:100%;box-sizing:border-box;padding:.6rem .7rem;margin-top:.5rem;border-radius:.4rem;border:1px solid #888}
 button{background:#1a1a1a;color:#fff;border-color:#1a1a1a;cursor:pointer}.err{color:#b00020}.dim{color:#555;font-size:.9rem;overflow-wrap:anywhere}</style>
+<p class="dim" style="margin:0 0 1.5rem"><img src="https://lutenant.com/assets/icon-512.png" alt="" width="28" height="28" style="vertical-align:middle;border-radius:6px;margin-right:.5rem">Many Gmail by Lutenant</p>
 <h1 style="font-size:1.25rem">${esc(title)}</h1>${body}`;
 }
 

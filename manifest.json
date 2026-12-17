@@ -1,28 +1,79 @@
 {
   "manifest_version": "0.2",
   "name": "many-gmail-mcp",
-  "display_name": "Many Gmail",
-  "version": "0.1.0",
+  "display_name": "Many Gmail by Lutenant",
+  "version": "0.2.0",
   "description": "Up to five Google accounts in one: mail from the right address, every calendar as one, no double bookings.",
-  "author": { "name": "Werner Otto" },
+  "author": {
+    "name": "Lutenant",
+    "url": "https://lutenant.com"
+  },
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/wernerotto/many-gmail-mcp" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wernerotto/many-gmail-mcp"
+  },
   "server": {
     "type": "node",
     "entry_point": "src/cli.mjs",
-    "mcp_config": { "command": "node", "args": ["${__dirname}/src/cli.mjs"] }
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/src/cli.mjs"
+      ]
+    }
   },
   "tools": [
-    { "name": "list_accounts", "description": "Accounts, what each is for, and whether each is connected" },
-    { "name": "calendar_view", "description": "One merged calendar across all accounts" },
-    { "name": "find_clashes", "description": "Double bookings across accounts" },
-    { "name": "check_slot", "description": "Is a time free on all accounts?" },
-    { "name": "find_free_time", "description": "Times free on all accounts, in working hours" },
-    { "name": "book_meeting", "description": "Create an event only if the time is free everywhere" },
-    { "name": "create_draft", "description": "Save a draft in the right account" },
-    { "name": "send_email", "description": "Send from the right account" },
-    { "name": "search_mail", "description": "Search the inboxes that allow reading" },
-    { "name": "read_mail", "description": "Read one email in full" }
+    {
+      "name": "list_accounts",
+      "description": "Accounts, what each is for, and whether each is connected"
+    },
+    {
+      "name": "calendar_view",
+      "description": "One merged calendar across all accounts"
+    },
+    {
+      "name": "calendar_data",
+      "description": "The merged calendar as JSON, for a page to draw"
+    },
+    {
+      "name": "find_clashes",
+      "description": "Double bookings across accounts"
+    },
+    {
+      "name": "check_slot",
+      "description": "Is a time free on all accounts?"
+    },
+    {
+      "name": "find_free_time",
+      "description": "Times free on all accounts, in working hours"
+    },
+    {
+      "name": "book_meeting",
+      "description": "Create an event only if the time is free everywhere"
+    },
+    {
+      "name": "create_draft",
+      "description": "Save a draft in the right account"
+    },
+    {
+      "name": "send_email",
+      "description": "Send from the right account"
+    },
+    {
+      "name": "search_mail",
+      "description": "Search the inboxes that allow reading"
+    },
+    {
+      "name": "read_mail",
+      "description": "Read one email in full"
+    }
   ],
-  "compatibility": { "runtimes": { "node": ">=20.0.0" } }
+  "compatibility": {
+    "runtimes": {
+      "node": ">=20.0.0"
+    }
+  },
+  "homepage": "https://github.com/wernerotto/many-gmail-mcp",
+  "icon": "assets/icon.png"
 }
