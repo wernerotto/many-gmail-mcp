@@ -3,7 +3,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { calendarData, clashes, createEvent, freeSlots, overlapping, parseWhen, range, readAll } from "./calendar.mjs";
-import { HubError, calendarMode, connectHint, describeAccounts, loadConfig, mailMode, readsMail, resolveAccount, resolveSender, settingsPlace } from "./config.mjs";
+import { HubError, calendarMode, connectHint, describeAccounts, loadConfig, mailMode, readsMail, resolveAccount, resolveSender, settingsPlace, sources } from "./config.mjs";
 import { tenant } from "./tenant.mjs";
 import { zoneOf } from "./zone.mjs";
 import { readToken } from "./google.mjs";
@@ -43,7 +43,7 @@ function unreadWarning(unread) {
 }
 
 function chosen(config, names) {
-  return names?.length ? names.map((n) => resolveAccount(config, n)) : config.accounts;
+  return names?.length ? names.map((n) => (config.links || []).find((l) => l.alias === n) || resolveAccount(config, n)) : sources(config);
 }
 
 const text = (value) => ({ content: [{ type: "text", text: value }] });
@@ -107,7 +107,7 @@ server.registerTool("list_accounts", {
     ...(a.send_as || []).map((s) => `also sends as ${s.email}${s.use_for?.length ? ` for ${s.use_for.join(", ")}` : ""}`),
   ].join(", ");
   return `${a.alias}: ${a.email || "(address not set)"}${a.use_for?.length ? `, used for ${a.use_for.join(", ")}` : ""} - ${can} - ${state}`;
-}).join("\n") || `No accounts yet. ${connectHint()}`));
+}).concat((config.links || []).map((l) => `${l.alias}: a calendar added by its link - see calendar only`)).join("\n") || `No accounts yet. ${connectHint()}`));
 
 server.registerTool("calendar_view", {
   title: "Merged calendar",
@@ -146,7 +146,7 @@ server.registerTool("find_clashes", {
   annotations: readOnly,
 }, tool(async ({ start, end }, config) => {
   const { from, to } = range(start, end, { days: config.settings.default_days });
-  const { events, unread } = await readAll(config.accounts, from, to, config.settings.ignore_markers);
+  const { events, unread } = await readAll(sources(config), from, to, config.settings.ignore_markers);
   const pairs = clashes(events);
   const head = pairs.length ? `${pairs.length} clash(es) between ${day(from)} and ${day(to - 1)}:` : `No clashes between ${day(from)} and ${day(to - 1)}.`;
   return [head, ...pairs.map(([a, b]) => `\n${line(a, { withDay: true })}\n  overlaps\n${line(b, { withDay: true })}`)].join("\n") + unreadWarning(unread);
@@ -164,7 +164,7 @@ server.registerTool("check_slot", {
   const from = parseWhen(start);
   const to = parseWhen(end);
   if (to <= from) throw new HubError("The end must be after the start.");
-  const { events, unread, read } = await readAll(config.accounts, from, to, config.settings.ignore_markers);
+  const { events, unread, read } = await readAll(sources(config), from, to, config.settings.ignore_markers);
   const hits = overlapping(events, from, to);
   const when = `${day(from)} ${time(from)}-${time(to)}`;
   if (hits.length) return `TAKEN: ${when} overlaps\n${hits.map((e) => `- ${line(e, { withDay: true })}`).join("\n")}${unreadWarning(unread)}`;
@@ -186,7 +186,7 @@ server.registerTool("find_free_time", {
 }, tool(async ({ start, end, minutes, day_start, day_end, weekends }, config) => {
   const s = config.settings;
   const { from, to } = range(start, end, { days: s.default_days });
-  const { events, unread } = await readAll(config.accounts, from, to, config.settings.ignore_markers);
+  const { events, unread } = await readAll(sources(config), from, to, config.settings.ignore_markers);
   const slots = freeSlots(events, {
     from, to,
     minutes: minutes ?? s.slot_minutes,
@@ -282,7 +282,7 @@ server.registerTool("book_meeting", {
   const from = parseWhen(start);
   const to = parseWhen(end);
   if (to <= from) throw new HubError("The end must be after the start.");
-  const { events, unread } = await readAll(config.accounts, from, to, config.settings.ignore_markers);
+  const { events, unread } = await readAll(sources(config), from, to, config.settings.ignore_markers);
   if (unread.length) throw new HubError(`NOT BOOKED: not every calendar could be read, so the time cannot be confirmed free.${unreadWarning(unread)}`);
   const hits = overlapping(events, from, to);
   if (hits.length && !book_over_clash) {

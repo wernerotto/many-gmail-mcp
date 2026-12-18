@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { HubError, calendarMode, connectHint, settingsPlace } from "./config.mjs";
+import { HubError, calendarMode, connectHint, settingsPlace, sources } from "./config.mjs";
 import { at, dateOf, wall, weekday } from "./zone.mjs";
 import { google } from "./google.mjs";
+import { linkEvents } from "./ics.mjs";
 
 const API = "https://www.googleapis.com/calendar/v3";
 const DAY = 86_400_000;
@@ -212,6 +213,7 @@ async function chosenCalendars(account) {
 }
 
 async function accountEvents(account, from, to, ignore) {
+  if (account.link) return linkEvents(account, from, to); // a calendar outside Google, read through its link
   const events = [];
   for (const calendar of await chosenCalendars(account)) {
     const id = calendar.id;
@@ -232,7 +234,7 @@ async function accountEvents(account, from, to, ignore) {
 }
 
 /**
- * Every account's events for the period, merged. `unread` lists accounts that could not be
+ * Every account's and every linked calendar's events for the period, merged. `unread` lists accounts that could not be
  * read; callers must say so, because a calendar that was not read cannot be called free.
  */
 export async function readAll(accounts, from, to, ignore = []) {
@@ -358,7 +360,7 @@ export async function syncBusyCopies(config, { dryRun = false, remove = false } 
   // cause the copies of its meetings to be deleted elsewhere.
   const from = Date.now();
   const to = from + config.settings.busy_copy_days * DAY;
-  const { events, unread } = await readAll(config.accounts, from, to, config.settings.ignore_markers);
+  const { events, unread } = await readAll(sources(config), from, to, config.settings.ignore_markers);
   if (unread.length) {
     throw new HubError(`Nothing was changed: could not read ${unread.map((u) => `${u.alias} (${u.reason})`).join("; ")}`);
   }

@@ -5,6 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { parseWhen, freeSlots } from "../src/calendar.mjs";
+import { eventsFromIcs } from "../src/ics.mjs";
 import { serviceApp } from "../src/service.mjs";
 import { memoryBackend } from "../src/store.mjs";
 import { withTenant } from "../src/tenant.mjs";
@@ -20,6 +21,8 @@ const realFetch = globalThis.fetch;
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 globalThis.fetch = async (input, init = {}) => {
   const url = String(input?.url || input);
+  if (url === "https://p01-caldav.icloud.com/published/2/good") return new Response(icloudFile(), { status: 200, headers: { "content-type": "text/calendar" } });
+  if (url.startsWith("https://p01-caldav.icloud.com/")) return new Response("gone", { status: 404 });
   if (url.startsWith("https://oauth2.googleapis.com/token")) {
     const body = new URLSearchParams(init.body);
     if (body.get("grant_type") === "refresh_token") return json({ access_token: `at-${body.get("refresh_token")}`, expires_in: 3600 });
@@ -68,6 +71,13 @@ const copies = { home: [], work: [] };
 const danaCopies = {};
 let caraDay = Math.floor(Date.now() / 86400000) * 86400000 + 86400000;
 while ([0, 6].includes(new Date(caraDay).getUTCDay())) caraDay += 86400000;
+
+// An iCloud calendar as Apple publishes it: a dinner at 19:00 UTC and a dentist over the Gym, both on Cara's day.
+const icsTime = (ms) => new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g, "");
+const icloudFile = () => ["BEGIN:VCALENDAR", "VERSION:2.0",
+  "BEGIN:VEVENT", "UID:dinner-1", `DTSTART:${icsTime(caraDay + 19 * 3600000)}`, `DTEND:${icsTime(caraDay + 20 * 3600000)}`, "SUMMARY:Dinner\\, at home", "END:VEVENT",
+  "BEGIN:VEVENT", "UID:dentist-1", `DTSTART:${icsTime(caraDay + 12.5 * 3600000)}`, `DTEND:${icsTime(caraDay + 13 * 3600000)}`, "SUMMARY:Dentist", "END:VEVENT",
+  "END:VCALENDAR"].join("\r\n");
 
 /* ---------- a browser with a cookie jar ---------- */
 function browser() {
@@ -310,7 +320,7 @@ test("busy blocks and the free-time link: private entries in the other calendar,
 
     // One account is not enough for busy blocks.
     await add("home", { sub: "sub-cara-home", email: "cara@home.example" });
-    assert.match((await go("/accounts")).text, /needs two accounts with a calendar/);
+    assert.match((await go("/accounts")).text, /needs two calendars/);
     assert.equal((await post("/busy", { do: "sync" })).status, 400);
     await add("work", { sub: "sub-cara-work", email: "cara@work.example" });
 
@@ -497,5 +507,83 @@ test("automatic busy blocks: only for people who switch it on, only with the sch
     await post("/busy", { do: "auto-on" });
     await post("/delete", { sure: "1" });
     assert.equal((await (await task(KEY)).json()).people, 0);
+  } finally { server.close(); for (const key of Object.keys(danaCopies)) delete danaCopies[key]; }
+});
+
+test("calendar files: repeating events, skipped and moved days, all-day and time zones", () => {
+  const file = ["BEGIN:VCALENDAR",
+    "BEGIN:VEVENT", "UID:w1", "DTSTART;TZID=Europe/Dublin:20260105T180000", "DTEND;TZID=Europe/Dublin:20260105T190000", "RRULE:FREQ=WEEKLY;BYDAY=MO,WE", "EXDATE;TZID=Europe/Dublin:20261223T180000", "SUMMARY:Swim", "BEGIN:VALARM", "TRIGGER:-PT15M", "END:VALARM", "END:VEVENT",
+    "BEGIN:VEVENT", "UID:w1", "RECURRENCE-ID;TZID=Europe/Dublin:20261221T180000", "DTSTART;TZID=Europe/Dublin:20261221T190000", "DTEND;TZID=Europe/Dublin:20261221T200000", "SUMMARY:Swim (late)", "END:VEVENT",
+    "BEGIN:VEVENT", "UID:m1", "DTSTART;VALUE=DATE:20260101", "DTEND;VALUE=DATE:20260102", "RRULE:FREQ=MONTHLY;BYDAY=TU;BYSETPOS=-1", "SUMMARY:Bins", "END:VEVENT",
+    "BEGIN:VEVENT", "UID:c1", "DTSTART:20261201T090000Z", "DURATION:PT30M", "RRULE:FREQ=DAILY;COUNT=3", "SUMMARY:Three", "END:VEVENT",
+    "BEGIN:VEVENT", "UID:y1", "DTSTART;VALUE=DATE:20200622", "RRULE:FREQ=YEARLY", "SUMMARY:Birthday", "TRANSP:TRANSPARENT", "END:VEVENT",
+    "BEGIN:VEVENT", "UID:x1", "DTSTART:20261222T100000Z", "DTEND:20261222T110000Z", "STATUS:CANCELLED", "SUMMARY:Called off", "END:VEVENT",
+    "BEGIN:VEVENT", "UID:u1", "DTSTART;TZID=Europe/Dublin:20260101T080000", "DTEND;TZID=Europe/Dublin:20260101T083000", "RRULE:FREQ=WEEKLY;UNTIL=20260630T235959Z", "SUMMARY:Ended", "END:VEVENT",
+    "END:VCALENDAR"].join("\r\n");
+  withTenant({ zone: "Europe/Dublin" }, () => {
+    const list = (from, to) => eventsFromIcs(file, "icloud", Date.parse(from), Date.parse(to)).sort((a, b) => a.start - b.start).map((e) => `${new Date(e.start).toISOString().slice(0, 16)} ${e.title}`);
+    assert.deepEqual(list("2026-12-21T00:00Z", "2026-12-31T00:00Z"), ["2026-12-21T19:00 Swim (late)", "2026-12-28T18:00 Swim", "2026-12-29T00:00 Bins", "2026-12-30T18:00 Swim"]);
+    assert.deepEqual(list("2026-11-30T00:00Z", "2026-12-06T00:00Z"), ["2026-11-30T18:00 Swim", "2026-12-01T09:00 Three", "2026-12-02T09:00 Three", "2026-12-02T18:00 Swim", "2026-12-03T09:00 Three"]);
+    // In summer Dublin is an hour ahead of UTC; a yearly all-day event is there and marked free.
+    const june = eventsFromIcs(file, "icloud", Date.parse("2026-06-22T00:00Z"), Date.parse("2026-06-23T00:00Z"));
+    assert.equal(new Date(june.find((e) => e.title === "Swim").start).toISOString(), "2026-06-22T17:00:00.000Z");
+    assert.deepEqual(june.filter((e) => e.title === "Birthday").map((e) => [e.allDay, e.busy]), [[true, false]]);
+    assert.ok(list("2026-06-22T00:00Z", "2026-06-27T00:00Z").includes("2026-06-25T07:00 Ended"));
+    assert.ok(!list("2026-07-01T00:00Z", "2026-07-10T00:00Z").some((l) => l.includes("Ended")));
+    assert.throws(() => eventsFromIcs(file.replace("FREQ=DAILY;COUNT=3", "FREQ=HOURLY"), "icloud", 0, 1), /repeating event this tool cannot read/);
+  });
+});
+
+test("calendar links: an iCloud calendar joins the week and the busy blocks, read-only, iCloud addresses only", async () => {
+  const backend = memoryBackend();
+  const B = "http://localhost:8797";
+  const server = serviceApp({ url: B, secret: SECRET, google: { id: "client-id", secret: "client-secret" }, backend }).listen(8797);
+  const c = browser();
+  const go = (path, options) => c.go(path.startsWith("http") ? path : B + path, options);
+  const post = async (path, body) => go(path, { method: "POST", body: new URLSearchParams([["csrf", c.csrf((await go("/accounts")).text)], ...body]) });
+  const viaGoogle = async (step, who) => {
+    const ask = new URL(step.to);
+    const code = randomBytes(8).toString("hex");
+    grants.set(code, { ...who, scope: ask.searchParams.get("scope"), refresh: `refresh-${who.sub}-${code}` });
+    return go(`/google/callback?code=${code}&state=${encodeURIComponent(ask.searchParams.get("state"))}`);
+  };
+  const week = `/calendar?week=${new Date(caraDay).toISOString().slice(0, 10)}`;
+  const good = "webcal://p01-caldav.icloud.com/published/2/good";
+  try {
+    await viaGoogle(await go((await go("/accounts")).to), { sub: "sub-erin", email: "erin@example.com" });
+    await viaGoogle(await post("/accounts/add", [["alias", "home"], ["mail", "off"], ["calendar", "book"]]), { sub: "sub-dana-home", email: "erin@home.example" });
+    assert.match((await go("/accounts")).text, /This needs two calendars/);
+
+    // Only iCloud addresses, only links that work, only with the page's own form.
+    for (const bad of ["https://example.com/cal.ics", "https://icloud.com.evil.example/x", "http://p01-caldav.icloud.com/published/2/good", "https://169.254.169.254/latest", "not a link"]) {
+      assert.equal((await post("/links/add", [["alias", "icloud"], ["link", bad]])).status, 400, bad);
+    }
+    let page = (await post("/links/add", [["alias", "icloud"], ["link", "webcal://p01-caldav.icloud.com/published/2/gone"]])).text;
+    assert.match(page, /could not be read: the link answered 404/);
+    assert.match((await post("/links/add", [["alias", "home"], ["link", good]])).text, /used twice/);
+    assert.equal((await go("/links/add", { method: "POST", body: { alias: "icloud", link: good } })).status, 403);
+    assert.equal([...backend.rows.values()].length > 0 && (await go("/accounts")).text.includes("0 of 5"), true);
+
+    assert.equal((await post("/links/add", [["alias", "icloud"], ["link", good]])).to, "/accounts#links");
+    page = (await go("/accounts")).text;
+    assert.match(page, /<strong>icloud<\/strong> · iCloud calendar link/);
+    assert.ok(!page.includes("published/2/good"), "the link is never shown again");
+    assert.ok(![...backend.rows.values()].some((row) => JSON.stringify(row).includes("published/2/good")), "and is stored encrypted");
+
+    // Its events are in the week, and the dentist clashes with the Gym in Google.
+    page = (await go(week)).text;
+    assert.match(page, /Dinner, at home/);
+    assert.match(page, /Dentist/);
+    assert.match(page, /clashes with another meeting/);
+
+    // One Google account and one link are enough for busy blocks: Google learns of both iCloud events.
+    page = (await post("/busy", [["do", "sync"]])).text;
+    assert.match(page, /home: 2 added, 0 removed, 0 already in place/);
+    assert.deepEqual((danaCopies["home/primary"] || []).map((x) => x.summary), ["Busy", "Busy"]);
+    assert.match((await post("/busy", [["do", "sync"]])).text, /home: 0 added, 0 removed, 2 already in place/);
+
+    // Removing the link takes its events out of the week; the next update takes the blocks away.
+    await post("/links/remove", [["alias", "icloud"]]);
+    assert.ok(!(await go(week)).text.includes("Dentist"));
   } finally { server.close(); for (const key of Object.keys(danaCopies)) delete danaCopies[key]; }
 });

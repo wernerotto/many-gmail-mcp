@@ -12,9 +12,10 @@ import { getOAuthProtectedResourceMetadataUrl, mcpAuthRouter } from "@modelconte
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import express from "express";
 import { busyTargets, calendarChoice, calendarData, listCalendars, readAll, removeCopiesFrom, syncBusyCopies } from "./calendar.mjs";
-import { HubError, MAX_ACCOUNTS, calendarMode, checkConfig, loadConfig, mailMode, readsMail } from "./config.mjs";
+import { HubError, MAX_ACCOUNTS, MAX_LINKS, calendarMode, checkConfig, linkUrl, loadConfig, mailMode, readsMail, sources } from "./config.mjs";
 import { TOKEN_URL, scopesFor } from "./google.mjs";
 import { signer } from "./hosted.mjs";
+import { linkEvents } from "./ics.mjs";
 import { createServer } from "./server.mjs";
 import { calendarPage, weekOf } from "./service-calendar.mjs";
 import { SHARE_DAYS, SHARE_MINUTES, freeDays, freePage, shareChoices } from "./service-share.mjs";
@@ -68,7 +69,7 @@ export function serviceApp({ url, secret, google, backend, taskKey }) {
 
   const tenantFor = (user) => ({
     id: user.id,
-    config: { accounts: user.accounts.map(({ refresh_token: _kept, ...account }) => account), settings: user.settings || {} },
+    config: { accounts: user.accounts.map(({ refresh_token: _kept, ...account }) => account), links: user.links || [], settings: user.settings || {} },
     tokens: Object.fromEntries(user.accounts.map((a) => [a.alias, { email: a.email, refresh_token: a.refresh_token }])),
     client: { id: google.id, secret: google.secret },
     zone: user.zone || "UTC",
@@ -196,6 +197,8 @@ export function serviceApp({ url, secret, google, backend, taskKey }) {
     const i = user.accounts.filter((x) => calendarMode(x) !== "off").indexOf(a);
     return i < 0 ? "" : ` style="--c:${COLOURS[i % COLOURS.length]}"`;
   };
+  /** How many calendars are read for a person: Google accounts with a calendar, and calendar links. */
+  const calendarCount = (user) => user.accounts.filter((a) => calendarMode(a) !== "off").length + (user.links || []).length;
   const accountRow = (user, a, extra = "") => `<div class="acct"><span class="avatar"${colourOf(user, a)}>${esc(a.alias.slice(0, 1))}</span><div class="who">${accountLine(a)}${chips(a)}</div>${extra}</div>`;
 
   function accountsPage(user, { back, error, report } = {}) {
@@ -203,7 +206,7 @@ export function serviceApp({ url, secret, google, backend, taskKey }) {
     const full = user.accounts.length >= MAX_ACCOUNTS;
     const hours = { start: "09:00", end: "18:00", ...user.settings?.working_hours };
     const has = user.accounts.length > 0;
-    const hasCalendar = user.accounts.some((a) => calendarMode(a) !== "off");
+    const hasCalendar = calendarCount(user) > 0;
     const hidden = `<input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="back" value="${esc(back || "")}">`;
     const path = back ? "" : `<div class="path">
 <div${has ? ' class="done"' : ""}><i>${has ? icon("check", 14) : "1"}</i><span>Add your accounts<small>${has ? `${user.accounts.length} connected` : "Start below"}</small></span></div>
@@ -218,7 +221,7 @@ ${has ? `<ol class="steps"><li>In Claude, open <strong>Settings</strong>, then <
     const calendars = user.accounts.filter((a) => calendarMode(a) !== "off");
     const bookable = calendars.filter((a) => calendarMode(a) === "book");
     const targets = busyTargets(user.accounts);
-    const busyReady = bookable.length > 0 && (calendars.length > 1 || targets.length > bookable.length);
+    const busyReady = bookable.length > 0 && (calendarCount(user) > 1 || targets.length > bookable.length);
     const busyCard = `<div class="card" id="busy"><div class="cardhead"><span class="badge">${icon("lock")}</span><h2>Busy blocks</h2></div>
 <p>When a meeting sits in one calendar, put a private entry called <strong>Busy</strong> at the same time in your others, so colleagues and booking tools see you as taken. Covers the next ${BUSY_DAYS} days.</p>
 <p class="dim small">Share a calendar with your family or a team? Choose <strong>Calendars</strong> next to an account to show it in your week and to put busy blocks into it, so the people who share it see when you are taken.</p>
@@ -229,7 +232,7 @@ ${user.busyAt ? `<p class="dim small" style="margin-top:.8rem">Last updated ${es
 ${user.busyAuto ? `<p class="dim small">Your calendars are read about every half hour and the busy blocks brought up to date, without you pressing anything.</p>
 ${user.busyError ? `<p class="err small" role="alert">${icon("alert", 16)} The last automatic update, ${esc(when(user, user.busyError.at))}, did not work: ${esc(user.busyError.text)}</p>` : ""}
 <form method="post" action="/busy">${hidden}<button class="plain small" type="submit" name="do" value="auto-off">Switch off automatic updates</button></form>` : `<p class="dim small">${autoReady ? "Switch this on and your calendars are read about every half hour to keep the busy blocks current as your week changes. Until then, nothing runs in the background." : "Not available on this copy of the service: update by hand after your week changes."}</p>
-${autoReady ? `<form method="post" action="/busy">${hidden}<button class="plain small" type="submit" name="do" value="auto-on">Switch on automatic updates</button></form>` : ""}`}` : `<p class="dim small">${calendars.length > 1 ? `None of your accounts allows changes. Add one again with its calendar set to "See and book".` : "This needs two accounts with a calendar, or one account and a shared calendar chosen to receive busy blocks."}</p>`}</div>`;
+${autoReady ? `<form method="post" action="/busy">${hidden}<button class="plain small" type="submit" name="do" value="auto-on">Switch on automatic updates</button></form>` : ""}`}` : `<p class="dim small">${calendars.length > 1 ? `None of your accounts allows changes. Add one again with its calendar set to "See and book".` : "This needs two calendars (two accounts, or an account and a calendar link), or one account and a shared calendar chosen to receive busy blocks."}</p>`}</div>`;
     const share = user.share;
     const options = (list, chosen, label) => list.map((v) => `<option value="${v}"${v === chosen ? " selected" : ""}>${label(v)}</option>`).join("");
     const shareFields = `<div class="fields"><div class="full"><label for="share-name">Name to show <span class="hint">(optional)</span></label><input id="share-name" name="name" type="text" maxlength="60" value="${esc(share?.name || "")}" placeholder="Sam" autocomplete="off"></div>
@@ -237,10 +240,20 @@ ${autoReady ? `<form method="post" action="/busy">${hidden}<button class="plain 
 <div><label for="share-minutes">Shortest free time to list</label><select id="share-minutes" name="minutes">${options(SHARE_MINUTES, share?.minutes || 30, (v) => `${v} minutes`)}</select></div></div>`;
     const shareCard = `<div class="card" id="share"><div class="cardhead"><span class="badge brass">${icon("arrow")}</span><h2>Share your free time</h2></div>
 <p>One link that shows when you are free across every calendar, inside your working hours. It shows free time only: no meeting names, no accounts, no details.</p>
-${!calendars.length ? `<p class="dim small">This needs at least one account with a calendar.</p>` : share ? `<span class="copy">${esc(`${origin}/free/${share.token}`)}</span>
+${!hasCalendar ? `<p class="dim small">This needs at least one account with a calendar.</p>` : share ? `<span class="copy">${esc(`${origin}/free/${share.token}`)}</span>
 <div class="actions" style="margin-bottom:.4rem"><a class="btn small" href="/free/${esc(share.token)}">Open the page ${icon("arrow", 16)}</a></div>
 <form method="post" action="/share">${hidden}${shareFields}<div class="actions" style="margin-top:1rem"><button class="plain" type="submit" name="do" value="save">Save changes</button><button class="plain" type="submit" name="do" value="new">Make a new link</button><button class="danger" type="submit" name="do" value="off">Switch off</button></div></form>
 <p class="dim small" style="margin-top:.8rem">Anyone with the link can see your free time. "Make a new link" stops the old one working.</p>` : `<form method="post" action="/share">${hidden}${shareFields}<button type="submit" name="do" value="save">Create my free-time link</button></form>`}</div>`;
+    const links = user.links || [];
+    const linkColour = (i) => ` style="--c:${COLOURS[(calendars.length + i) % COLOURS.length]}"`;
+    const linksCard = `<div class="card" id="links"><div class="cardhead"><span class="badge">${icon("calendar")}</span><h2>Calendars outside Google</h2><span class="count">${links.length} of ${MAX_LINKS}</span></div>
+<p>An iCloud calendar can join your week through its link. It is shown in your week, counts as your time, and gets busy blocks in your Google calendars like any other.</p>
+${links.map((l, i) => `<div class="acct"><span class="avatar"${linkColour(i)}>${esc(l.alias.slice(0, 1))}</span><div class="who"><strong>${esc(l.alias)}</strong> · iCloud calendar link<div class="chips"><span class="chip">see the calendar</span></div></div><form class="inline" method="post" action="/links/remove">${hidden}<input type="hidden" name="alias" value="${esc(l.alias)}"><button class="plain small" type="submit">Remove</button></form></div>`).join("")}
+${links.length >= MAX_LINKS ? "" : `<form method="post" action="/links/add">${hidden}<div class="fields">
+<div><label for="link-alias">Short name</label><input id="link-alias" name="alias" type="text" required pattern="[a-z0-9\\-]+" maxlength="30" placeholder="icloud-family" autocomplete="off"></div>
+<div class="full"><label for="link-url">Calendar link</label><input id="link-url" name="link" type="text" required maxlength="500" placeholder="webcal://p01-caldav.icloud.com/published/2/..." autocomplete="off"></div></div>
+<button type="submit">Add this calendar</button></form>`}
+<p class="dim small" style="margin-top:.8rem">To get the link: in the Calendar app on an iPhone, tap <strong>Calendars</strong>, then the (i) next to the calendar, switch on <strong>Public Calendar</strong> and choose <strong>Share Link</strong>. Only the calendar's owner can do this. Anyone who has the link can read that calendar, so keep it to yourself: we store it encrypted and never show it again. The link is read-only, so nothing is ever written to iCloud.</p></div>`;
     return page("Your accounts", `
 <div class="head"><span class="eyebrow">Accounts and settings</span><h1>Your accounts</h1><p class="dim">Signed in as ${esc(user.email)}.</p></div>
 ${error ? `<div class="card warn"><p class="err" role="alert">${icon("alert", 18)} ${esc(error)}</p></div>` : ""}
@@ -260,6 +273,7 @@ ${user.accounts.map((a) => accountRow(user, a, `${calendarMode(a) !== "off" && !
 <div><label for="mail">Mail</label><select id="mail" name="mail"><option value="send">Draft and send</option><option value="draft">Draft only</option><option value="off">No mail</option></select></div>
 <div class="full"><label class="tick"><input type="checkbox" name="read_mail" value="1"> Also let my assistant search and read this account's mail</label></div></div>
 <button type="submit">Continue with Google ${icon("arrow", 18)}</button></form></div>
+${back ? "" : linksCard}
 ${back ? "" : busyCard}
 ${back ? "" : shareCard}
 </div><div class="stack">
@@ -380,12 +394,12 @@ ${user.accounts.length ? `<hr><form method="post" action="/connect/approve"><inp
   app.get("/calendar", async (req, res) => {
     const user = await me(req);
     if (!user) return res.redirect(302, `/signin?next=${encodeURIComponent(local(req.originalUrl))}`);
-    if (!user.accounts.some((a) => calendarMode(a) !== "off")) return res.redirect(302, "/accounts");
+    if (!calendarCount(user)) return res.redirect(302, "/accounts");
     try {
       const body = await withTenant(tenantFor(user), async () => {
         const config = loadConfig();
         const week = weekOf(typeof req.query.week === "string" ? req.query.week : "", user.zone || "UTC");
-        const all = await readAll(config.accounts, week.from, week.to, config.settings.ignore_markers);
+        const all = await readAll(sources(config), week.from, week.to, config.settings.ignore_markers);
         return calendarPage(calendarData(all, { from: week.from, to: week.to, zone: user.zone || "UTC", settings: config.settings }), week, { email: user.email });
       });
       html(res, body);
@@ -444,6 +458,34 @@ ${user.accounts.length ? `<hr><form method="post" action="/connect/approve"><inp
     }
     await users.put(user.id, { ...user, settings, zone, zoneSet: true });
     res.redirect(303, again(req));
+  });
+
+  /* ---------- calendars outside Google, read through their link ---------- */
+  app.post("/links/add", form, async (req, res) => {
+    const user = await poster(req, res);
+    if (!user) return;
+    const alias = String(req.body.alias || "").trim().toLowerCase();
+    const others = (user.links || []).filter((l) => l.alias !== alias);
+    try {
+      const link = { alias, link: linkUrl(String(req.body.link || "").slice(0, 500), { hosted: true }) };
+      checkConfig({ accounts: user.accounts.map(({ refresh_token: _kept, ...a }) => a), links: [...others, link], settings: user.settings });
+      // Read it once before saving, so a link that does not work is refused now, not found out later.
+      await withTenant(tenantFor(user), () => linkEvents(link, Date.now(), Date.now() + 7 * 86_400_000));
+      await users.put(user.id, { ...user, links: [...others, link] });
+    } catch (error) {
+      if (!(error instanceof HubError)) throw error;
+      return html(res, accountsPage(user, { error: error.message }), 400);
+    }
+    if (user.share) freeCache.delete(user.share.token);
+    res.redirect(303, "/accounts#links");
+  });
+
+  app.post("/links/remove", form, async (req, res) => {
+    const user = await poster(req, res);
+    if (!user) return;
+    await users.put(user.id, { ...user, links: (user.links || []).filter((l) => l.alias !== req.body.alias) });
+    if (user.share) freeCache.delete(user.share.token);
+    res.redirect(303, "/accounts#links");
   });
 
   /* ---------- which calendars of an account count: its own, a family calendar, a team's ---------- */
@@ -538,10 +580,9 @@ ${book ? `<hr><label for="busy_name">Your name on busy blocks in shared calendar
     if (act !== "preview" && busyRunning.has(user.id)) {
       return html(res, accountsPage(user, { error: "An update of your busy blocks is already running. Give it a minute, then look again." }), 409);
     }
-    const withCalendar = user.accounts.filter((x) => calendarMode(x) !== "off");
     const targets = busyTargets(user.accounts);
-    if (!targets.length || (withCalendar.length < 2 && targets.length < 2)) {
-      return html(res, accountsPage(user, { error: "Busy blocks need two accounts with a calendar, and at least one set to \"See and book\"." }), 400);
+    if (!targets.length || (calendarCount(user) < 2 && targets.length < 2)) {
+      return html(res, accountsPage(user, { error: "Busy blocks need two calendars, and at least one Google account set to \"See and book\"." }), 400);
     }
     if (act !== "preview") busyRunning.add(user.id);
     try {
@@ -598,7 +639,7 @@ ${book ? `<hr><label for="busy_name">Your name on busy blocks in shared calendar
       if (!user?.busyAuto) continue; // gone or switched off: drop from the list
       keep.push(id);
       const targets = busyTargets(user.accounts);
-      if (!targets.length || (user.accounts.filter((a) => calendarMode(a) !== "off").length < 2 && targets.length < 2)) {
+      if (!targets.length || (calendarCount(user) < 2 && targets.length < 2)) {
         tally.skipped += 1;
         continue;
       }
@@ -676,7 +717,7 @@ ${book ? `<hr><label for="busy_name">Your name on busy blocks in shared calendar
       view = await withTenant(tenantFor(user), async () => {
         const config = loadConfig();
         const w = Date.now();
-        const all = await readAll(config.accounts, w, w + (days + 1) * 86_400_000, config.settings.ignore_markers);
+        const all = await readAll(sources(config), w, w + (days + 1) * 86_400_000, config.settings.ignore_markers);
         return all.unread.length ? null : freeDays(all.events, { now: w, days, minutes, zone, settings: config.settings });
       });
     } catch (error) {

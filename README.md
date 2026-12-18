@@ -166,6 +166,23 @@ under `calendars` and its events count as your time. List it under `busy_calenda
 every meeting that is not already in it gets a busy copy there, so the others see when you are
 taken. Those copies show the time and, if you set `busy_name`, your name; never the title.
 
+### Calendars outside Google (iCloud and other links)
+
+A calendar that is published as a link (an `.ics` feed) can join the rest. Add it next to
+`accounts` in `config.json`:
+
+```json
+"links": [{ "alias": "icloud-family", "link": "webcal://p01-caldav.icloud.com/published/2/..." }]
+```
+
+Its events appear in the merged calendar, count when checking for clashes and free time, and
+are copied as busy entries to your Google accounts. It is read-only: nothing is written to it,
+so busy copies cannot be put into it. Up to five links. For iCloud, the calendar's owner
+switches on **Public Calendar** and shares the link; anyone who has that link can read the
+calendar. Repeating events are worked out here; a calendar with a repeat rule this tool cannot
+read (hourly, or by week number) is reported as unread rather than shown with gaps. The shared
+service accepts iCloud links only.
+
 ```
 many-gmail busy-copies --dry-run    show what would change
 many-gmail busy-copies              add missing copies, remove stale ones

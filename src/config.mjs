@@ -8,6 +8,9 @@ export const HOME = process.env.MANY_GMAIL_HOME || join(homedir(), ".many-gmail"
 export const CONFIG_PATH = join(HOME, "config.json");
 export const MAX_ACCOUNTS = 5;
 export const CLI = "many-gmail";
+export const MAX_LINKS = 5;
+/** Hosts the shared service will fetch a calendar link from: it must never be made to call anything else. */
+const HOSTED_LINK_HOSTS = ["icloud.com"];
 
 /** What to tell someone who must connect or reconnect an account. */
 export const connectHint = (alias) => (tenant() ? `Open ${tenant().manageUrl} to connect or change accounts.` : `Run: ${CLI} connect ${alias || "<alias>"}`);
@@ -26,6 +29,29 @@ export function bundle() {
     throw new HubError("MANY_GMAIL_BUNDLE is not valid JSON. Make it again with: many-gmail bundle");
   }
 }
+
+/**
+ * The address of a calendar published as a link, or a HubError saying what is wrong with it.
+ * "webcal://" is how calendar apps write "https://". On the shared service only known
+ * calendar hosts pass.
+ */
+export function linkUrl(text, { hosted = Boolean(tenant()) } = {}) {
+  let url;
+  try {
+    url = new URL(String(text ?? "").trim().replace(/^webcal:\/\//i, "https://"));
+  } catch {
+    throw new HubError("That is not a link. Paste the whole address, starting with webcal:// or https://.");
+  }
+  if (url.protocol !== "https:" || url.username || url.password) throw new HubError("A calendar link must start with webcal:// or https:// and carry no password.");
+  const host = url.hostname.toLowerCase();
+  if (hosted && !HOSTED_LINK_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))) {
+    throw new HubError("Only iCloud calendar links can be added here: the address must be at icloud.com.");
+  }
+  return url.href;
+}
+
+/** Everything whose calendar is read: the Google accounts, then the calendars added as links. */
+export const sources = (config) => [...config.accounts, ...(config.links || [])];
 
 const MAIL_MODES = ["send", "draft", "off"];
 const CALENDAR_MODES = ["read", "book", "off"];
@@ -102,6 +128,16 @@ export function checkConfig(config) {
         seen.set(key, owner);
       }
     }
+  }
+
+  if (config.links !== undefined && !Array.isArray(config.links)) throw new HubError("\"links\" must be a list of { \"alias\": ..., \"link\": ... } entries.");
+  if ((config.links || []).length > MAX_LINKS) throw new HubError(`There are ${config.links.length} calendar links; the most is ${MAX_LINKS}.`);
+  const names = new Set(config.accounts.map((a) => a.alias));
+  for (const link of config.links || []) {
+    if (!/^[a-z0-9-]+$/.test(link?.alias || "")) throw new HubError(`The short name of a calendar link ("${link?.alias}") must be lower-case letters, digits or dashes.`);
+    if (names.has(link.alias)) throw new HubError(`"${link.alias}" is used twice. Each account and calendar link needs its own short name.`);
+    names.add(link.alias);
+    linkUrl(link.link);
   }
 
   const given = config.settings || {};

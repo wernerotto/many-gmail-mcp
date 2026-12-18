@@ -177,7 +177,7 @@ ${pairs.map(([x, y]) => {
 <style>${STYLE}</style>
 <div class="weekhead"><div class="head"><span class="eyebrow">Your week · all calendars as one</span><h1>${esc(title)}</h1><p class="dim small">Times in ${esc(zone)}${email ? ` · signed in as ${esc(email)}` : ""}</p></div>
 <nav class="seg" aria-label="Weeks"><a href="/calendar?week=${week.prev}">← Earlier</a><a href="/calendar"${thisWeek ? ' class="on" aria-current="true"' : ""}>This week</a><a href="/calendar?week=${week.next}">Later →</a></nav></div>
-${data.unread.length ? `<div class="card warn"><p class="err" role="alert">${icon("alert", 18)} Not shown, because the calendar could not be read: ${esc(data.unread.map((u) => u.alias).join(", "))}. A time that looks free here may not be. Add the account again on <a href="/accounts">your accounts</a>.</p></div>` : ""}
+${data.unread.length ? `<div class="card warn"><p class="err" role="alert">${icon("alert", 18)} Not shown, because the calendar could not be read: ${esc(data.unread.map((u) => u.alias).join(", "))}. A time that looks free here may not be. Check it on <a href="/accounts">your accounts</a>: add the account again, or replace the calendar link.</p></div>` : ""}
 <div class="stats">
 <div class="stat"><b>${timedAll.length + data.events.filter((e) => e.all_day).length}</b><span>meeting${data.events.length === 1 ? "" : "s"} and events</span></div>
 <div class="stat"><b>${tidy(busyHours)}<small style="font-size:1rem"> h</small></b><span>booked, overlaps counted once</span></div>
@@ -188,5 +188,5 @@ ${data.unread.length ? `<div class="card warn"><p class="err" role="alert">${ico
 ${data.events.length ? "" : `<div class="card calm"><span class="badge" style="margin:0 auto .8rem">${icon("calendar")}</span><h2>A clear week</h2><p class="dim">Nothing is booked in any connected calendar this week.</p></div>`}
 <div class="week" style="--hours:${hours};--ad:${Math.max(1, ...days.map((d) => d.whole.length))}"><div class="times"><h2>&nbsp;</h2><div class="allday"></div><div class="lane">${ticks}</div></div>${columns.join("")}</div>
 ${clashList}
-<p class="dim small">This page only looks: it changes nothing in your calendars. Each meeting opens in Google Calendar. Change your time zone and working hours on <a href="/accounts">your accounts</a>.</p>`, { kind: "wide", active: "week" });
+<p class="dim small">This page only looks: it changes nothing in your calendars. Meetings from Google open in Google Calendar. Change your time zone and working hours on <a href="/accounts">your accounts</a>.</p>`, { kind: "wide", active: "week" });
 }
