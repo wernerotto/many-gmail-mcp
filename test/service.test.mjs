@@ -439,11 +439,28 @@ test("shared calendars: a family calendar shows in the week and receives busy bl
     assert.deepEqual(titles("home/fam"), ["Dana busy", "Dana busy"]);
     assert.deepEqual(titles("work/main").length, 0);
     assert.deepEqual(titles("work/primary"), ["Busy", "Busy"]);
-    assert.ok(!JSON.stringify(danaCopies["home/fam"]).match(/Gym|Board/), "the family sees times, not titles");
+    assert.ok(!JSON.stringify(danaCopies["home/fam"]).match(/Gym|Board/), "the family sees times, not titles, until she chooses names");
     assert.equal((danaCopies["home/hols"] || []).length, 0);
     page = (await post("/busy", [["do", "sync"]])).text;
     assert.match(page, /home \(Family\): 0 added, 0 removed, 2 already in place/);
     assert.ok(!(await go(week)).text.includes("Dana busy"), "her own blocks are not shown as meetings");
+
+    // Meeting names: switched on, every block is replaced by one carrying the meeting's name; off puts "Busy" back.
+    assert.match((await go("/accounts")).text, /Meeting names: off/);
+    page = (await post("/busy", [["do", "names-on"]])).text;
+    assert.match(page, /now carry meeting names/);
+    assert.match(page, /Meeting names: on/);
+    assert.match(page, /home \(Family\): 2 added, 2 removed, 0 already in place/);
+    assert.deepEqual(titles("home/fam").sort(), ["Dana: Board", "Dana: Gym"]);
+    assert.equal(titles("work/primary").length, 2);
+    assert.ok(!titles("work/primary").includes("Busy"));
+    assert.ok(danaCopies["home/fam"].every((c) => c.visibility === "private" && !c.location && !c.description));
+    assert.match((await post("/busy", [["do", "sync"]])).text, /home \(Family\): 0 added, 0 removed, 2 already in place/);
+    assert.ok(!(await go(week)).text.includes("Dana: Gym"), "named blocks are not shown as meetings either");
+    page = (await post("/busy", [["do", "names-off"]])).text;
+    assert.match(page, /Meeting names: off/);
+    assert.deepEqual(titles("home/fam"), ["Dana busy", "Dana busy"]);
+    assert.deepEqual(titles("work/primary"), ["Busy", "Busy"]);
 
     // Adding the account again keeps the choice; unticking takes her blocks out of the family calendar.
     await viaGoogle(await post("/accounts/add", [["alias", "home"], ["mail", "off"], ["calendar", "book"]]), { sub: "sub-dana-home", email: "dana@home.example" });

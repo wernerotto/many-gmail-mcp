@@ -288,9 +288,9 @@ export const copyKey = (event) => createHash("sha256").update(event.key).digest(
  * calendar: every meeting that is not already in that calendar, so the people who share it see
  * all of your time that is taken.
  */
-export function planCopies(alias, events, existing, place = null) {
+export function planCopies(alias, events, existing, place = null, keyOf = copyKey) {
   const elsewhere = place ? (e) => !(e.places || []).includes(place) : (e) => !e.accounts.includes(alias);
-  const wanted = new Map(events.filter((e) => e.busy && elsewhere(e)).map((e) => [copyKey(e), e]));
+  const wanted = new Map(events.filter((e) => e.busy && elsewhere(e)).map((e) => [keyOf(e), e]));
   const remove = [];
   let kept = 0;
   for (const copy of existing) {
@@ -367,17 +367,26 @@ export async function syncBusyCopies(config, { dryRun = false, remove = false } 
   const existing = await Promise.all(targets.map((t) => existingCopies(t.account, t.calendarId, from, to)));
   // In a shared calendar a bare "Busy" does not say whose time it is.
   const named = config.settings.busy_name ? `${config.settings.busy_name} busy` : "Busy";
+  // With "busy_titles" a block carries the meeting's name instead. The name is part of the
+  // block's key, so switching the setting, or renaming a meeting, replaces the block.
+  const titles = config.settings.busy_titles;
+  const textFor = (event, place) => {
+    const title = String(event.title || "").trim();
+    if (!titles || !title || title === "(no title)") return place ? named : "Busy";
+    return (place && config.settings.busy_name ? `${config.settings.busy_name}: ${title}` : title).slice(0, 200);
+  };
+  const keyFor = (place) => (titles ? (event) => createHash("sha256").update(`${event.key}|named|${textFor(event, place)}`).digest("hex") : copyKey);
 
   const lines = [];
   for (const [i, { account, calendarId, label, place }] of targets.entries()) {
-    const plan = planCopies(account.alias, events, existing[i], place);
+    const plan = planCopies(account.alias, events, existing[i], place, keyFor(place));
     if (!dryRun) {
       for (const copy of plan.remove) await removeCopy(account, calendarId, copy);
       for (const { key, event } of plan.add) {
         await google(account, `${API}/calendars/${encodeURIComponent(calendarId)}/events?sendUpdates=none`, {
           method: "POST",
           body: {
-            summary: place ? named : "Busy",
+            summary: textFor(event, place),
             start: event.allDay ? { date: localDate(event.start) } : { dateTime: new Date(event.start).toISOString() },
             end: event.allDay ? { date: localDate(event.end) } : { dateTime: new Date(event.end).toISOString() },
             visibility: "private",

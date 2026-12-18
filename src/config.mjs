@@ -149,6 +149,7 @@ export function checkConfig(config) {
     busy_copy_days: given.busy_copy_days ?? 60,
     ignore_markers: given.ignore_markers ?? [],
     busy_name: String(given.busy_name ?? "").trim().slice(0, 40),
+    busy_titles: given.busy_titles === true,
   };
   for (const edge of ["start", "end"]) {
     if (!CLOCK.test(settings.working_hours[edge])) throw new HubError(`settings.working_hours.${edge} must be a time such as 09:00.`);

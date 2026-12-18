@@ -228,6 +228,10 @@ ${has ? `<ol class="steps"><li>In Claude, open <strong>Settings</strong>, then <
 ${busyReady ? `<p class="dim small">Blocks are added to: <strong>${esc(targets.map((t) => t.label).join(", "))}</strong>${calendars.length > bookable.length ? ` (the others are set to "see only")` : ""}. Only entries this service made are ever changed or removed.</p>
 <form method="post" action="/busy">${hidden}<div class="actions"><button type="submit" name="do" value="sync">Update busy blocks now</button><button class="plain" type="submit" name="do" value="preview">Preview first</button><button class="plain" type="submit" name="do" value="remove">Remove all busy blocks</button></div></form>
 ${user.busyAt ? `<p class="dim small" style="margin-top:.8rem">Last updated ${esc(when(user, user.busyAt))}.</p>` : ""}
+<hr><h3 style="font-family:var(--sans);font-size:1rem;font-weight:600;letter-spacing:0;margin:0 0 .3rem">Meeting names: ${user.settings?.busy_titles ? "on" : "off"}</h3>
+${user.settings?.busy_titles ? `<p class="dim small">Each block carries the name of the meeting it stands for, not its place, guests or notes. Everyone who shares a calendar you put blocks into can read those names.</p>
+<form method="post" action="/busy">${hidden}<button class="plain small" type="submit" name="do" value="names-off">Go back to "Busy"</button></form>` : `<p class="dim small">Blocks say only "Busy". Switch this on and each block carries the name of the meeting instead, so you and the people who share a calendar with you see what it is. In your own calendars the blocks stay private; in a shared calendar, such as a family one, everyone who shares it can read the names.</p>
+<form method="post" action="/busy">${hidden}<button class="plain small" type="submit" name="do" value="names-on">Show meeting names</button></form>`}
 <hr><h3 style="font-family:var(--sans);font-size:1rem;font-weight:600;letter-spacing:0;margin:0 0 .3rem">Automatic updates: ${user.busyAuto ? "on" : "off"}</h3>
 ${user.busyAuto ? `<p class="dim small">Your calendars are read about every half hour and the busy blocks brought up to date, without you pressing anything.</p>
 ${user.busyError ? `<p class="err small" role="alert">${icon("alert", 16)} The last automatic update, ${esc(when(user, user.busyError.at))}, did not work: ${esc(user.busyError.text)}</p>` : ""}
@@ -515,7 +519,7 @@ ${error ? `<div class="card warn"><p class="err" role="alert">${icon("alert", 18
 <form method="post" action="/accounts/calendars"><input type="hidden" name="csrf" value="${esc(csrfFor(user))}"><input type="hidden" name="alias" value="${esc(account.alias)}">
 ${rows}
 ${book ? `<hr><label for="busy_name">Your name on busy blocks in shared calendars <span class="hint">(optional)</span></label><input id="busy_name" name="busy_name" type="text" maxlength="40" value="${esc(user.settings?.busy_name || "")}" placeholder="Sam" autocomplete="off">
-<p class="dim small" style="margin-top:.4rem">With a name, the blocks read "Sam busy". Without one they read "Busy". Everyone who shares the calendar sees them, with the time only: never the meeting's name or where it came from. After saving, choose "Update busy blocks now" on your accounts.</p>` : `<p class="dim small" style="margin-top:.8rem">To put busy blocks into a shared calendar, add this account again with its calendar set to "See and book".</p>`}
+<p class="dim small" style="margin-top:.4rem">With a name, the blocks read "Sam busy". Without one they read "Busy". Everyone who shares the calendar sees them, with the time only, unless you switch on meeting names under Busy blocks on your accounts. After saving, choose "Update busy blocks now" on your accounts.</p>` : `<p class="dim small" style="margin-top:.8rem">To put busy blocks into a shared calendar, add this account again with its calendar set to "See and book".</p>`}
 <div class="actions" style="margin-top:1rem"><button type="submit">Save</button><a class="btn plain" href="/accounts">Cancel</a></div></form></div>
 <p class="dim small">A calendar you add in Google later does not count until you tick it here.</p>`, { kind: "center", active: "accounts" });
   }
@@ -575,9 +579,9 @@ ${book ? `<hr><label for="busy_name">Your name on busy blocks in shared calendar
   /* ---------- busy blocks: a private "Busy" entry in the other calendars ---------- */
   const busyRunning = new Set(); // people whose blocks are being updated right now
   app.post("/busy", form, async (req, res) => {
-    const user = await poster(req, res);
+    let user = await poster(req, res);
     if (!user) return;
-    const act = ["sync", "preview", "remove", "auto-on", "auto-off"].includes(req.body.do) ? req.body.do : "preview";
+    const act = ["sync", "preview", "remove", "auto-on", "auto-off", "names-on", "names-off"].includes(req.body.do) ? req.body.do : "preview";
     if (act === "auto-off") {
       const { busyError: _gone, ...rest } = user;
       await users.put(user.id, { ...rest, busyAuto: false });
@@ -595,6 +599,11 @@ ${book ? `<hr><label for="busy_name">Your name on busy blocks in shared calendar
     }
     if (act !== "preview") busyRunning.add(user.id);
     try {
+      if (act === "names-on" || act === "names-off") {
+        // Saved first, then the blocks are rewritten below so the calendars match the choice.
+        user = { ...user, settings: { ...user.settings, busy_titles: act === "names-on" } };
+        await users.put(user.id, user);
+      }
       const lines = await withTenant(tenantFor(user), async () => {
         const config = loadConfig();
         return syncBusyCopies({ ...config, settings: { ...config.settings, busy_copy_days: BUSY_DAYS } }, { dryRun: act === "preview", remove: act === "remove" });
@@ -608,7 +617,7 @@ ${book ? `<hr><label for="busy_name">Your name on busy blocks in shared calendar
         if (act === "auto-on") await autoList((ids) => [...ids.filter((id) => id !== user.id), user.id]);
         if (act === "remove") await autoList((ids) => ids.filter((id) => id !== user.id));
       }
-      const title = act === "preview" ? "Preview: nothing was changed" : act === "remove" ? "Busy blocks removed" : act === "auto-on" ? "Automatic updates are on, and your busy blocks are up to date" : "Busy blocks updated";
+      const title = act === "preview" ? "Preview: nothing was changed" : act === "remove" ? "Busy blocks removed" : act === "auto-on" ? "Automatic updates are on, and your busy blocks are up to date" : act === "names-on" ? "Your busy blocks now carry meeting names" : act === "names-off" ? "Your busy blocks say only \"Busy\" again" : "Busy blocks updated";
       html(res, accountsPage(fresh, { report: { title, lines: lines.map((l) => l.replace(/busy copies/g, "busy blocks")) } }));
     } catch (error) {
       if (!(error instanceof HubError)) console.error(error.message);
