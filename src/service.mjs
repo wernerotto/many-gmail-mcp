@@ -254,6 +254,14 @@ ${links.length >= MAX_LINKS ? "" : `<form method="post" action="/links/add">${hi
 <div class="full"><label for="link-url">Calendar link</label><input id="link-url" name="link" type="text" required maxlength="500" placeholder="webcal://p01-caldav.icloud.com/published/2/..." autocomplete="off"></div></div>
 <button type="submit">Add this calendar</button></form>`}
 <p class="dim small" style="margin-top:.8rem">To get the link: in the Calendar app on an iPhone, tap <strong>Calendars</strong>, then the (i) next to the calendar, switch on <strong>Public Calendar</strong> and choose <strong>Share Link</strong>. Only the calendar's owner can do this. Anyone who has the link can read that calendar, so keep it to yourself: we store it encrypted and never show it again. The link is read-only, so nothing is ever written to iCloud.</p></div>`;
+    const weekShare = user.weekShare;
+    const weekFields = `<label for="week-name">Name to show <span class="hint">(optional)</span></label><input id="week-name" name="name" type="text" maxlength="60" value="${esc(weekShare?.name || "")}" placeholder="Sam" autocomplete="off">`;
+    const weekCard = `<div class="card" id="share-week"><div class="cardhead"><span class="badge brass">${icon("calendar")}</span><h2>Share your week</h2></div>
+<p>One private link to your whole week, for someone close such as your partner. It shows everything you see: every meeting with its name, time and calendar, for any week. It cannot change anything.</p>
+${!hasCalendar ? `<p class="dim small">This needs at least one account with a calendar.</p>` : weekShare ? `<span class="copy">${esc(`${origin}/week/${weekShare.token}`)}</span>
+<div class="actions" style="margin-bottom:.4rem"><a class="btn small" href="/week/${esc(weekShare.token)}">Open the page ${icon("arrow", 16)}</a></div>
+<form method="post" action="/share-week">${hidden}${weekFields}<div class="actions" style="margin-top:1rem"><button class="plain" type="submit" name="do" value="save">Save changes</button><button class="plain" type="submit" name="do" value="new">Make a new link</button><button class="danger" type="submit" name="do" value="off">Switch off</button></div></form>` : `<form method="post" action="/share-week">${hidden}${weekFields}<button type="submit" name="do" value="save">Create my week link</button></form>`}
+<p class="err small" style="margin-top:.8rem;font-weight:500">${icon("alert", 16)} Anyone who has this link can read all your meetings, work ones included. Give it only to someone you trust. "Make a new link" stops the old one working.</p></div>`;
     return page("Your accounts", `
 <div class="head"><span class="eyebrow">Accounts and settings</span><h1>Your accounts</h1><p class="dim">Signed in as ${esc(user.email)}.</p></div>
 ${error ? `<div class="card warn"><p class="err" role="alert">${icon("alert", 18)} ${esc(error)}</p></div>` : ""}
@@ -276,6 +284,7 @@ ${user.accounts.map((a) => accountRow(user, a, `${calendarMode(a) !== "off" && !
 ${back ? "" : linksCard}
 ${back ? "" : busyCard}
 ${back ? "" : shareCard}
+${back ? "" : weekCard}
 </div><div class="stack">
 ${!back && hasCalendar ? `<div class="card tinted"><h2>Your week is ready</h2><p class="dim">Every connected calendar together, with double bookings marked.</p><a class="btn block" href="/calendar">Open your week ${icon("arrow", 18)}</a></div>` : ""}
 ${back ? "" : claude}
@@ -699,6 +708,61 @@ ${book ? `<hr><label for="busy_name">Your name on busy blocks in shared calendar
     res.redirect(303, "/accounts#share");
   });
 
+  /* ---------- the week link: the whole week, read-only, for whoever holds it ---------- */
+  const weekId = (token) => `share-${createHash("sha256").update(`week:${token}`).digest("hex").slice(0, 40)}`;
+  const weekCache = new Map(); // token and week -> { at, body }
+  const forgetWeek = (token) => { for (const key of weekCache.keys()) if (key.startsWith(`${token}|`)) weekCache.delete(key); };
+
+  app.post("/share-week", form, async (req, res) => {
+    const user = await poster(req, res);
+    if (!user) return;
+    const act = ["save", "new", "off"].includes(req.body.do) ? req.body.do : "save";
+    const old = user.weekShare;
+    if (old) forgetWeek(old.token);
+    if (act === "off") {
+      if (old) await users.delete(weekId(old.token));
+      const { weekShare: _gone, ...rest } = user;
+      await users.put(user.id, rest);
+      return res.redirect(303, "/accounts#share-week");
+    }
+    let token = old?.token;
+    if (!token || act === "new") {
+      if (old) await users.delete(weekId(old.token));
+      token = randomBytes(15).toString("base64url");
+      await users.put(weekId(token), { pointer: true, u: user.id });
+    }
+    await users.put(user.id, { ...user, weekShare: { token, name: String(req.body.name || "").trim().slice(0, 60) } });
+    res.redirect(303, "/accounts#share-week");
+  });
+
+  app.get("/week/:token", async (req, res) => {
+    const token = String(req.params.token || "");
+    res.set("X-Robots-Tag", "noindex, nofollow");
+    const gone = () => html(res, notice("This link is not in use", "The person who shared it has switched it off or made a new one. Ask them for the current link."), 404);
+    if (!/^[A-Za-z0-9_-]{20}$/.test(token)) return gone();
+    const pointer = await users.get(weekId(token));
+    const user = pointer?.pointer && (await users.get(pointer.u));
+    if (!user?.weekShare || user.weekShare.token !== token) return gone();
+    const zone = user.zone || "UTC";
+    const week = weekOf(typeof req.query.week === "string" ? req.query.week : "", zone);
+    const key = `${token}|${week.date}`;
+    const cached = weekCache.get(key);
+    if (cached && Date.now() - cached.at < 60_000) return html(res, cached.body);
+    try {
+      const body = await withTenant(tenantFor(user), async () => {
+        const config = loadConfig();
+        const all = await readAll(sources(config), week.from, week.to, config.settings.ignore_markers);
+        return calendarPage(calendarData(all, { from: week.from, to: week.to, zone, settings: config.settings }), week, { shared: { path: `/week/${token}`, name: user.weekShare.name } });
+      });
+      if (weekCache.size > 500) weekCache.clear();
+      weekCache.set(key, { at: Date.now(), body });
+      html(res, body);
+    } catch (error) {
+      console.error(error.message);
+      html(res, notice("This week could not be shown", "Something went wrong reading the calendars. Try again in a moment.", "err"), 502);
+    }
+  });
+
   // Public: free time only, for whoever holds the link. Never titles, accounts or addresses.
   app.get("/free/:token", async (req, res) => {
     const token = String(req.params.token || "");
@@ -751,6 +815,10 @@ ${book ? `<hr><label for="busy_name">Your name on busy blocks in shared calendar
     if (user.share) {
       freeCache.delete(user.share.token);
       await users.delete(shareId(user.share.token));
+    }
+    if (user.weekShare) {
+      forgetWeek(user.weekShare.token);
+      await users.delete(weekId(user.weekShare.token));
     }
     await users.delete(user.id);
     if (user.busyAuto) await autoList((ids) => ids.filter((id) => id !== user.id));

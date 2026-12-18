@@ -76,7 +76,9 @@ function lanes(events) {
 }
 
 /** The week page. `data` is calendarData()'s result; `week` is weekOf()'s. */
-export function calendarPage(data, week, { email, now = Date.now() } = {}) {
+export function calendarPage(data, week, { email, shared = null, now = Date.now() } = {}) {
+  // `shared` ({ path, name }) draws the copy for someone holding the person's week link: no links into their accounts.
+  const path = shared ? shared.path : "/calendar";
   const zone = data.zone;
   const colour = (alias) => COLOURS[Math.max(0, data.accounts.indexOf(alias)) % COLOURS.length];
   const clock = (ms) => {
@@ -130,7 +132,7 @@ export function calendarPage(data, week, { email, now = Date.now() } = {}) {
     const label = `<b>${esc(e.title || "(no title)")}</b>${meta ? `<span>${esc(meta)}</span>` : ""}`;
     const tip = esc(`${e.title || "(no title)"}${when ? `, ${when}` : ", all day"}, ${[...e.accounts, ...(e.calendars || [])].join(", ")}${e.clash ? ", clashes with another meeting" : ""}${e.busy ? "" : ", marked free"}`);
     const css = `--c:${colour(e.accounts[0])};${style}`;
-    return e.link ? `<a class="${cls}" style="${css}" title="${tip}" href="${esc(e.link)}" rel="noopener noreferrer">${label}</a>` : `<div class="${cls}" style="${css}" title="${tip}">${label}</div>`;
+    return e.link && !shared ? `<a class="${cls}" style="${css}" title="${tip}" href="${esc(e.link)}" rel="noopener noreferrer">${label}</a>` : `<div class="${cls}" style="${css}" title="${tip}">${label}</div>`;
   };
 
   const nowHour = now >= week.from && now < week.to ? (now - week.days[days.findIndex((d) => now >= week.days[d.i] && now < week.days[d.i + 1])]) / HOUR : -1;
@@ -173,11 +175,12 @@ ${pairs.map(([x, y]) => {
   const sameMonth = wall(week.from, zone).m === wall(week.to - HOUR, zone).m;
   const title = sameMonth ? `${dom.format(noon(week.from))} – ${dom.format(week.to - 12 * HOUR)} ${month.format(noon(week.from))}` : `${long.format(noon(week.from))} – ${long.format(week.to - 12 * HOUR)}`;
   const thisWeek = week.iso(0) <= week.today && week.today <= week.iso(6);
-  return page("Your week", `
+  const whose = shared ? (shared.name ? `${shared.name}'s week` : "A shared week") : "Your week";
+  return page(whose, `
 <style>${STYLE}</style>
-<div class="weekhead"><div class="head"><span class="eyebrow">Your week · all calendars as one</span><h1>${esc(title)}</h1><p class="dim small">Times in ${esc(zone)}${email ? ` · signed in as ${esc(email)}` : ""}</p></div>
-<nav class="seg" aria-label="Weeks"><a href="/calendar?week=${week.prev}">← Earlier</a><a href="/calendar"${thisWeek ? ' class="on" aria-current="true"' : ""}>This week</a><a href="/calendar?week=${week.next}">Later →</a></nav></div>
-${data.unread.length ? `<div class="card warn"><p class="err" role="alert">${icon("alert", 18)} Not shown, because the calendar could not be read: ${esc(data.unread.map((u) => u.alias).join(", "))}. A time that looks free here may not be. Check it on <a href="/accounts">your accounts</a>: add the account again, or replace the calendar link.</p></div>` : ""}
+<div class="weekhead"><div class="head"><span class="eyebrow">${esc(whose)} · all calendars as one</span><h1>${esc(title)}</h1><p class="dim small">Times in ${esc(zone)}${shared ? " · shared with you by link" : email ? ` · signed in as ${esc(email)}` : ""}</p></div>
+<nav class="seg" aria-label="Weeks"><a href="${path}?week=${week.prev}">← Earlier</a><a href="${path}"${thisWeek ? ' class="on" aria-current="true"' : ""}>This week</a><a href="${path}?week=${week.next}">Later →</a></nav></div>
+${data.unread.length ? `<div class="card warn"><p class="err" role="alert">${icon("alert", 18)} Not shown, because the calendar could not be read: ${esc(data.unread.map((u) => u.alias).join(", "))}. A time that looks free here may not be.${shared ? "" : ` Check it on <a href="/accounts">your accounts</a>: add the account again, or replace the calendar link.`}</p></div>` : ""}
 <div class="stats">
 <div class="stat"><b>${timedAll.length + data.events.filter((e) => e.all_day).length}</b><span>meeting${data.events.length === 1 ? "" : "s"} and events</span></div>
 <div class="stat"><b>${tidy(busyHours)}<small style="font-size:1rem"> h</small></b><span>booked, overlaps counted once</span></div>
@@ -188,5 +191,5 @@ ${data.unread.length ? `<div class="card warn"><p class="err" role="alert">${ico
 ${data.events.length ? "" : `<div class="card calm"><span class="badge" style="margin:0 auto .8rem">${icon("calendar")}</span><h2>A clear week</h2><p class="dim">Nothing is booked in any connected calendar this week.</p></div>`}
 <div class="week" style="--hours:${hours};--ad:${Math.max(1, ...days.map((d) => d.whole.length))}"><div class="times"><h2>&nbsp;</h2><div class="allday"></div><div class="lane">${ticks}</div></div>${columns.join("")}</div>
 ${clashList}
-<p class="dim small">This page only looks: it changes nothing in your calendars. Meetings from Google open in Google Calendar. Change your time zone and working hours on <a href="/accounts">your accounts</a>.</p>`, { kind: "wide", active: "week" });
+${shared ? `<p class="dim small">This page was shared with you by link. It only shows: nothing can be changed from here. Please keep the link to yourself.</p>` : `<p class="dim small">This page only looks: it changes nothing in your calendars. Meetings from Google open in Google Calendar. Change your time zone and working hours on <a href="/accounts">your accounts</a>.</p>`}`, { kind: "wide", active: shared ? "" : "week" });
 }

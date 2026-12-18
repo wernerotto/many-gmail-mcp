@@ -587,3 +587,63 @@ test("calendar links: an iCloud calendar joins the week and the busy blocks, rea
     assert.ok(!(await go(week)).text.includes("Dentist"));
   } finally { server.close(); for (const key of Object.keys(danaCopies)) delete danaCopies[key]; }
 });
+
+test("the week link: the whole week for whoever holds it, read-only, until it is replaced or switched off", async () => {
+  const backend = memoryBackend();
+  const B = "http://localhost:8798";
+  const server = serviceApp({ url: B, secret: SECRET, google: { id: "client-id", secret: "client-secret" }, backend }).listen(8798);
+  const c = browser();
+  const go = (path, options) => c.go(path.startsWith("http") ? path : B + path, options);
+  const post = async (path, body) => go(path, { method: "POST", body: new URLSearchParams([["csrf", c.csrf((await go("/accounts")).text)], ...body]) });
+  const viaGoogle = async (step, who) => {
+    const ask = new URL(step.to);
+    const code = randomBytes(8).toString("hex");
+    grants.set(code, { ...who, scope: ask.searchParams.get("scope"), refresh: `refresh-${who.sub}-${code}` });
+    return go(`/google/callback?code=${code}&state=${encodeURIComponent(ask.searchParams.get("state"))}`);
+  };
+  const stranger = async (path) => { const res = await realFetch(B + path, { redirect: "manual" }); return { status: res.status, text: await res.text(), robots: res.headers.get("x-robots-tag") }; };
+  const linkOf = (html) => /\/week\/([A-Za-z0-9_-]{20})/.exec(html)?.[1];
+  const day = new Date(caraDay).toISOString().slice(0, 10);
+  try {
+    await viaGoogle(await go((await go("/accounts")).to), { sub: "sub-finn", email: "finn@example.com" });
+    await viaGoogle(await post("/accounts/add", [["alias", "home"], ["mail", "off"], ["calendar", "read"]]), { sub: "sub-dana-home", email: "finn@home.example" });
+    assert.ok(!linkOf((await go("/accounts")).text), "no link until asked for");
+    assert.equal((await go("/share-week", { method: "POST", body: { do: "save" } })).status, 403);
+
+    await post("/share-week", [["do", "save"], ["name", "Finn <b>"]]);
+    const token = linkOf((await go("/accounts")).text);
+    assert.ok(token);
+
+    // Someone with no sign-in sees the meetings by name, and moves between weeks on the same link.
+    let page = await stranger(`/week/${token}?week=${day}`);
+    assert.equal(page.status, 200);
+    assert.equal(page.robots, "noindex, nofollow");
+    assert.match(page.text, /Gym/);
+    assert.match(page.text, /Finn &#60;b&#62;&#39;s week/);
+    assert.match(page.text, new RegExp(`href="/week/${token}\\?week=\\d{4}-\\d{2}-\\d{2}"`));
+    assert.ok(!page.text.includes('href="/calendar?week='));
+    assert.ok(!page.text.includes("finn@"), "no addresses");
+    assert.ok(!page.text.includes("refresh-"), "no sign-ins");
+
+    // Guesses, and the other kind of link, open nothing.
+    assert.equal((await stranger(`/week/${"a".repeat(20)}`)).status, 404);
+    assert.equal((await stranger("/week/short")).status, 404);
+    assert.equal((await stranger(`/free/${token}`)).status, 404);
+
+    // A new link stops the old one; switching off stops it altogether.
+    await post("/share-week", [["do", "new"], ["name", "Finn"]]);
+    const second = linkOf((await go("/accounts")).text);
+    assert.notEqual(second, token);
+    assert.equal((await stranger(`/week/${token}`)).status, 404);
+    assert.equal((await stranger(`/week/${second}`)).status, 200);
+    await post("/share-week", [["do", "off"]]);
+    assert.equal((await stranger(`/week/${second}`)).status, 404);
+
+    // Deleting the record leaves no way in.
+    await post("/share-week", [["do", "save"]]);
+    const third = linkOf((await go("/accounts")).text);
+    await post("/delete", [["sure", "1"]]);
+    assert.equal((await stranger(`/week/${third}`)).status, 404);
+    assert.equal(backend.rows.size, 0);
+  } finally { server.close(); for (const key of Object.keys(danaCopies)) delete danaCopies[key]; }
+});
