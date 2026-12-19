@@ -2,6 +2,8 @@
 
 ![Lutenant](assets/icon.png) Built and maintained by [Lutenant](https://lutenant.com). Open source, MIT. Listed in the [MCP registry](https://registry.modelcontextprotocol.io) as `com.lutenant/many-gmail`.
 
+[![Many Gmail by Lutenant MCP server](https://mcprush.com/badge/many-gmail-by-lutenant-mcp/card.svg)](https://mcprush.com/to/many-gmail-by-lutenant-mcp?ref=badge)
+
 One [MCP](https://modelcontextprotocol.io) server for up to five Google accounts. Your AI
 assistant gets one set of tools that
 
